@@ -40,6 +40,7 @@ jobs:
       - name: Browser E2E (Edge)
         env:
           WONY_E2E_STRICT: "1"
+          PYTHONIOENCODING: "utf-8"
         run: python tests/e2e_browser.py
 
       - name: Build onefile exe
@@ -57,6 +58,24 @@ jobs:
           if (Test-Path $log) { Get-Content $log }
           Write-Host "smoke exit code: $($proc.ExitCode)"
           if ($proc.ExitCode -ne 0) { throw "스모크 테스트 실패 (exit $($proc.ExitCode))" }
+
+      - name: Frozen app startup test
+        shell: pwsh
+        run: |
+          $exe = "dist\WonyAutoRunner.exe"
+          $proc = Start-Process -FilePath $exe -ArgumentList "--no-tray","--no-browser","--port","8790" -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Seconds 1
+            try {
+              $r = Invoke-WebRequest -Uri "http://127.0.0.1:8790/api/health" -UseBasicParsing -TimeoutSec 2
+              if ($r.StatusCode -eq 200 -and $r.Content -match "WonyAutoRunner") { $ok = $true; break }
+            } catch { }
+            if ($proc.HasExited) { break }
+          }
+          if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          if (-not $ok) { throw "정상 실행 모드에서 대시보드가 뜨지 않았습니다 (exit $($proc.ExitCode))" }
+          Write-Host "frozen startup OK"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

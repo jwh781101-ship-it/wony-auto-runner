@@ -68,6 +68,10 @@ def run_smoke(port: int = 8799, out_path: str | None = None, timeout: int = 300)
 
     tmp_root = Path(tempfile.mkdtemp(prefix="wony-smoke-"))
     store = Store(base=tmp_root / "data")
+    try:
+        store.update_settings({"bridgePort": _free_port(17891)})
+    except Exception:  # noqa: BLE001
+        pass
     engine = Engine(store)
     chosen_port = _free_port(port)
     server = AppServer(store, engine, port=chosen_port)
@@ -75,6 +79,7 @@ def run_smoke(port: int = 8799, out_path: str | None = None, timeout: int = 300)
 
     def boot():
         server.start()
+        engine.start_bridge()
         deadline = time.time() + 20
         while time.time() < deadline:
             try:
@@ -116,6 +121,55 @@ def run_smoke(port: int = 8799, out_path: str | None = None, timeout: int = 300)
         store.delete(task["id"])
         return f"task id={task['id']}"
 
+    def bridge_step():
+        status = engine.bridge_status()
+        if not status.get("enabled"):
+            raise RuntimeError("브리지가 켜지지 않았습니다: " + str(status.get("error")))
+        status_code, body = _http_get(f"http://127.0.0.1:{engine.bridge.port}/api/bridge/ping")
+        payload = json.loads(body.decode("utf-8"))
+        if status_code != 200 or not payload.get("ok"):
+            raise RuntimeError("브리지 ping 응답 오류")
+        return f"{payload.get('address')} · connected={payload.get('extensionConnected')}"
+
+    def secrets_roundtrip():
+        engine.secrets.set("smoke_pw", "1234")
+        if engine.secrets.read("smoke_pw") != "1234":
+            raise RuntimeError("비밀번호 읽기 실패")
+        if not engine.secrets.has("smoke_pw"):
+            raise RuntimeError("비밀번호 등록 확인 실패")
+        engine.secrets.delete("smoke_pw")
+        return "set/read/delete OK"
+
+    def templates_step():
+        from .templates import list_templates, get_template
+
+        items = list_templates()
+        if not items:
+            raise RuntimeError("템플릿이 없습니다")
+        kb = get_template("kb-bank-excel")
+        if not kb or not kb["task"].get("steps"):
+            raise RuntimeError("KB 템플릿이 비어 있습니다")
+        created = store.add(dict(kb["task"]))
+        store.delete(created["id"])
+        return f"{len(items)}개 · KB 단계 {len(kb['task']['steps'])}개"
+
+    def desktop_engine():
+        task = {"name": "smoke", "mode": "steps", "timeoutSeconds": 30, "steps": [{"type": "wait", "ms": 150}]}
+        if engine._needs_playwright(task):
+            raise RuntimeError("PC 단계인데 Playwright 가 필요하다고 판단했습니다")
+        result = engine._run_desktop_steps(task)
+        if result.get("status") != "success":
+            raise RuntimeError(f"PC 단계 실행 실패: {result}")
+        sample = {"type": "type_text", "secretRef": "smoke_pw", "text": "secret"}
+        engine.secrets.set("smoke_pw", "abcd")
+        try:
+            value = engine._resolve_secret(sample)
+        finally:
+            engine.secrets.delete("smoke_pw")
+        if value != "abcd":
+            raise RuntimeError("비밀번호 참조 해석 실패")
+        return "wait 단계 · secretRef 해석 OK"
+
     def playwright_driver():
         from playwright.sync_api import sync_playwright
 
@@ -153,10 +207,14 @@ def run_smoke(port: int = 8799, out_path: str | None = None, timeout: int = 300)
     ok = True
     ok = step("데이터 폴더/저장소", lambda: str(store.base)) and ok
     ok = step("저장·내보내기·가져오기", store_roundtrip) and ok
+    ok = step("비밀번호 보관함", secrets_roundtrip) and ok
+    ok = step("원클릭 템플릿", templates_step) and ok
+    ok = step("PC 단계 엔진", desktop_engine) and ok
     ok = step("HTTP 서버 기동", boot) and ok
     if ok:
         ok = step("대시보드 화면", dashboard) and ok
         ok = step("API /api/state", api_state) and ok
+        ok = step("확장 브리지", bridge_step) and ok
     ok = step("Playwright 드라이버", playwright_driver) and ok
     ok = step("Edge/Chrome 실행", browser_launch) and ok
 

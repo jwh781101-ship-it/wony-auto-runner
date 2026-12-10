@@ -15,12 +15,15 @@ import re
 import threading
 import time
 import traceback
+import urllib.request
+import webbrowser
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from . import schedule as sched
+from . import osauto, schedule as sched
+from .bridge import BridgeServer, DEFAULT_BRIDGE_PORT
 from .paths import (
     IS_WINDOWS,
     data_dir,
@@ -30,7 +33,8 @@ from .paths import (
     runs_dir,
     safe_name,
 )
-from .store import Store, normalize_steps, summarize_run
+from .secrets import SecretStore
+from .store import BRIDGE_STEPS, LEGACY_BROWSER_STEPS, OS_STEPS, Store, normalize_steps, summarize_run
 from .util import LOG, human_duration, iso, mask_text, now
 
 PROBE_JS = r"""
@@ -139,6 +143,11 @@ class Engine:
         self.stopping = threading.Event()
         self.worker = threading.Thread(target=self._loop, name="browser-worker", daemon=True)
         self.scheduler = threading.Thread(target=self._schedule_loop, name="scheduler", daemon=True)
+        # v2: PC ↔ 브라우저 확장 브리지 · 로컬 비밀번호 보관소
+        bridge_settings = self.store.settings
+        self.bridge = BridgeServer(port=int(bridge_settings.get("bridgePort") or DEFAULT_BRIDGE_PORT))
+        self.bridge.on_log = self._on_bridge_log
+        self.secrets = SecretStore()
         # 실행 중 다운로드 수집
         self._pending_downloads: list = []
         self._saved_downloads: list[str] = []
@@ -149,7 +158,38 @@ class Engine:
     def start(self) -> None:
         self.worker.start()
         self.scheduler.start()
+        self.start_bridge()
         LOG.info("engine started (data=%s)", data_dir())
+
+    def start_bridge(self) -> bool:
+        settings = self.store.settings
+        if not settings.get("bridgeEnabled", True):
+            self.bridge.stop()
+            return False
+        wanted = int(settings.get("bridgePort") or DEFAULT_BRIDGE_PORT)
+        if self.bridge.httpd is not None and self.bridge.port != wanted:
+            self.bridge.stop()
+        if self.bridge.httpd is None:
+            self.bridge.port = wanted
+            return self.bridge.start()
+        return True
+
+    def restart_bridge(self) -> bool:
+        self.bridge.stop()
+        return self.start_bridge()
+
+    def bridge_status(self) -> dict:
+        status = self.bridge.status()
+        settings = self.store.settings
+        status["configuredPort"] = int(settings.get("bridgePort") or DEFAULT_BRIDGE_PORT)
+        status["enabledSetting"] = bool(settings.get("bridgeEnabled", True))
+        return status
+
+    def _on_bridge_log(self, job_id: str, line: str) -> None:
+        try:
+            self._progress("[확장] " + str(line)[:300])
+        except Exception:  # noqa: BLE001
+            pass
 
     def shutdown(self) -> None:
         self.stopping.set()
@@ -157,6 +197,7 @@ class Engine:
         self.login_stop.set()
         self.record_stop.set()
         self.login_wait_skip.set()
+        self.bridge.stop()
 
     def busy_reason(self) -> str | None:
         if self.current:
@@ -455,6 +496,254 @@ class Engine:
             self.store.record_run(summarize_run(task, "error", f"내부 오류: {exc}", 0.0, payload.get("trigger", "manual")))
         self.current = None
 
+    # ------------------------------------------------------------- desktop / bridge
+    def _needs_playwright(self, task: dict) -> bool:
+        """새 창(Playwright)이 필요한 작업인가. PC·확장 단계만 있으면 브라우저를 새로 띄우지 않는다."""
+        if task.get("mode") != "steps":
+            return True
+        for step in task.get("steps") or []:
+            if step.get("type") in LEGACY_BROWSER_STEPS:
+                return True
+        return False
+
+    def _bridge_call(self, action: str, params: dict, timeout: float) -> dict:
+        """확장에 명령을 보내고 결과를 받는다. 진행 로그는 브리지가 흘려보낸다."""
+        LOG.info("bridge send: %s", action)
+        result = self.bridge.send(
+            action,
+            params,
+            timeout=timeout,
+            stop_event=self.stop_run,
+            on_log=lambda line: self._progress("[확장] " + str(line)[:300]),
+        )
+        for line in result.get("logs") or []:
+            self._progress("[확장] " + str(line)[:300])
+        for path in result.get("downloads") or []:
+            if path not in self._saved_downloads:
+                self._saved_downloads.append(str(path))
+                self._progress(f"💾 브라우저에서 내려받은 파일: {path}")
+        return result
+
+    def _resolve_secret(self, step: dict) -> str:
+        name = str(step.get("secretRef") or "").strip()
+        if name:
+            return self.secrets.read(name)
+        return str(step.get("text") or "")
+
+    def _unique_download_target(self, folder: Path, filename: str) -> Path:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M")
+        name = Path(clean_filename(filename)).name
+        candidate = folder / f"{stamp}_{name}"
+        index = 2
+        while candidate.exists():
+            candidate = folder / f"{stamp}_{Path(name).stem}_{index}{Path(name).suffix}"
+            index += 1
+        return candidate
+
+    def _download_url(self, task: dict, step: dict) -> dict:
+        url = str(step.get("url") or "").strip()
+        if not url.lower().startswith(("http://", "https://")):
+            raise RuntimeError("다운로드 주소가 http/https 가 아닙니다: " + (url or "(비어 있음)"))
+        folder = Path(str(step.get("dir")).expanduser()) if step.get("dir") else self.download_dir_for(task)
+        folder.mkdir(parents=True, exist_ok=True)
+        filename = str(step.get("filename") or "").strip() or osauto.default_download_name(url)
+        target = self._unique_download_target(folder, filename)
+        self._progress(f"⬇️ 파일 다운로드: {mask_text(url, 160)}")
+        request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 WonyAutoRunner/2.0"})
+        with urllib.request.urlopen(request, timeout=120) as response, target.open("wb") as fp:
+            while True:
+                chunk = response.read(1024 * 256)
+                if not chunk:
+                    break
+                fp.write(chunk)
+        self._saved_downloads.append(str(target))
+        self._progress(f"💾 파일 저장: {target}")
+        return {"path": str(target)}
+
+    def _apply_desktop_step(self, task: dict, step: dict) -> str:
+        """PC 프로그램이 직접 하는 단계(프로그램·마우스·키보드·다운로드·확장 연동)."""
+        stype = step.get("type")
+        if stype == "wait":
+            seconds = max(0, int(step.get("ms") or 0)) / 1000.0
+            self._progress(f"대기 {seconds:.1f}초")
+            end = time.time() + seconds
+            while time.time() < end and not self.stop_run.is_set():
+                time.sleep(min(0.3, max(0.0, end - time.time())))
+            return f"{seconds:.1f}초 대기"
+
+        if stype == "launch_app":
+            outcome = osauto.launch_app(
+                step.get("path") or "",
+                step.get("args") or "",
+                step.get("cwd") or "",
+                bool(step.get("wait")),
+                int(step.get("waitSeconds") or 20),
+            )
+            self._progress("🖥 " + outcome["message"])
+            return outcome["message"]
+
+        if stype == "screen_click":
+            x, y = int(step.get("x") or 0), int(step.get("y") or 0)
+            if x == 0 and y == 0:
+                raise RuntimeError("클릭 좌표가 0,0 입니다. ‘🖱️ 마우스 위치 찍기’로 좌표를 넣어 주세요.")
+            osauto.screen_click(x, y, step.get("button") or "left")
+            self._progress(f"🖱️ 화면 클릭 ({x}, {y}) {step.get('button') or 'left'}")
+            return f"클릭 ({x}, {y})"
+
+        if stype == "type_text":
+            value = self._resolve_secret(step)
+            if not value:
+                raise RuntimeError("입력할 값이 비어 있습니다. 비밀번호 보관함에 값을 등록했는지 확인해 주세요.")
+            osauto.type_text(value, int(step.get("intervalMs") or 12))
+            if step.get("secretRef"):
+                self._progress(f"⌨️ 비밀번호 입력(가림) — {step.get('secretRef')} · {len(value)}자")
+            else:
+                self._progress(f"⌨️ 키보드 입력 {len(value)}자")
+            return f"{len(value)}자 입력"
+
+        if stype == "key_press":
+            osauto.press_keys(step.get("keys") or "Enter")
+            self._progress(f"⌨️ 키 입력: {step.get('keys') or 'Enter'}")
+            return f"{step.get('keys') or 'Enter'}"
+
+        if stype == "download_url":
+            outcome = self._download_url(task, step)
+            return Path(outcome["path"]).name
+
+        if stype == "open_url":
+            url = str(step.get("url") or "").strip()
+            if not url.lower().startswith(("http://", "https://")):
+                raise RuntimeError("열 주소가 http/https 가 아닙니다: " + (url or "(비어 있음)"))
+            if (step.get("mode") or "current") == "default" or not self.bridge.connected():
+                webbrowser.open(url)
+                self._progress("🌐 기본 브라우저로 열었습니다: " + mask_text(url, 160))
+                return "기본 브라우저로 열기"
+            result = self._bridge_call(
+                "open_url_current_browser",
+                {
+                    "url": url,
+                    "keepCurrentPage": step.get("keepCurrentPage") is not False,
+                    "sameSite": step.get("keepCurrentPage") is not False,
+                },
+                timeout=90,
+            )
+            if result.get("status") == "error":
+                raise RuntimeError(result.get("message") or "주소를 열지 못했습니다")
+            self._progress("🌐 " + (result.get("message") or "현재 브라우저에서 열었습니다"))
+            return result.get("message") or "현재 브라우저에서 열기"
+
+        if stype == "browser_bookmark":
+            title = str(step.get("title") or "").strip()
+            if not title:
+                raise RuntimeError("북마크 이름이 비어 있습니다. 작업에서 북마크 이름을 채워 주세요.")
+            wait_ms = int(step.get("waitDoneMs") or 0)
+            result = self._bridge_call(
+                "run_bookmark",
+                {
+                    "title": title,
+                    "url": step.get("url") or "",
+                    "waitDoneMs": wait_ms,
+                    "taskName": task.get("name") or "PC 자동화",
+                },
+                timeout=max(90.0, wait_ms / 1000.0 + 60.0),
+            )
+            self._log_bridge_outcome(result, "북마크 실행")
+            return result.get("message") or "북마크 실행"
+
+        if stype == "browser_steps":
+            sub_steps = step.get("steps") or []
+            if not sub_steps:
+                raise RuntimeError("브라우저 단계가 비어 있습니다. [🎬 녹화하기]로 조회·엑셀 저장 단계를 기록해 주세요.")
+            timeout = int(step.get("timeoutSeconds") or task.get("timeoutSeconds") or 600)
+            result = self._bridge_call(
+                "run_web_steps",
+                {
+                    "taskName": task.get("name") or "PC 자동화",
+                    "startUrl": step.get("startUrl") or task.get("startUrl") or "",
+                    "steps": sub_steps,
+                    "keepCurrentPage": step.get("keepCurrentPage") is not False,
+                    "waitForLogin": bool(step.get("waitForLogin")),
+                    "timeoutSeconds": timeout,
+                },
+                timeout=timeout + 90,
+            )
+            self._log_bridge_outcome(result, "브라우저 단계")
+            return result.get("message") or "브라우저 단계"
+
+        if stype == "wait_for_login":
+            timeout_min = max(1, int(step.get("timeoutMs") or 600000) // 60000)
+            result = self._bridge_call(
+                "wait_for_login",
+                {
+                    "selector": step.get("selector") or "",
+                    "loginUrl": step.get("url") or task.get("loginUrl") or "",
+                    "timeoutMin": timeout_min,
+                },
+                timeout=timeout_min * 60 + 60,
+            )
+            if result.get("status") in ("error", "stopped", "timeout"):
+                raise RuntimeError(result.get("message") or "로그인 대기 실패")
+            self._progress("🔐 " + (result.get("message") or "로그인 확인"))
+            return result.get("message") or "로그인 확인"
+
+        raise RuntimeError(f"PC 단계가 아닙니다: {stype}")
+
+    def _log_bridge_outcome(self, result: dict, what: str) -> None:
+        status = result.get("status")
+        message = result.get("message") or ""
+        if status in ("error", "stopped", "timeout"):
+            detail = result.get("detail") or "\n".join(result.get("logs") or [])[-800:]
+            raise RuntimeError(f"{what} 실패: {message}" + (f"\n{detail}" if detail else ""))
+        if status == "warning":
+            self._progress(f"⚠ {what}: {message}")
+        else:
+            self._progress(f"✔ {what}: {message}")
+
+    def _run_desktop_steps(self, task: dict) -> dict:
+        steps = [s for s in (task.get("steps") or []) if s.get("enabled") is not False]
+        if task.get("waitForLogin"):
+            steps = [
+                {
+                    "type": "wait_for_login",
+                    "timeoutMs": int(task.get("loginTimeoutMin") or 10) * 60000,
+                    "selector": task.get("loginSelector") or "",
+                    "url": task.get("loginUrl") or "",
+                    "description": "로그인 대기",
+                },
+                *steps,
+            ]
+        if not steps:
+            return {"status": "error", "message": "실행할 단계가 없습니다. 단계를 추가하거나 녹화해 주세요."}
+        deadline = time.time() + max(10, int(task.get("timeoutSeconds") or 600))
+        skipped = len(task.get("steps") or []) - len(steps)
+        if skipped:
+            self._progress(f"끈 단계 {skipped}개는 건너뜁니다.")
+        for index, step in enumerate(steps, 1):
+            if self.stop_run.is_set():
+                return {"status": "stopped", "message": "사용자가 실행을 중지했습니다."}
+            if time.time() > deadline:
+                return {"status": "error", "message": f"제한 시간 초과 (단계 {index}/{len(steps)})"}
+            label = step.get("description") or step.get("title") or step.get("url") or step.get("type")
+            self._progress(f"[{index}/{len(steps)}] {step.get('type')} · {mask_text(str(label), 120)}")
+            try:
+                self._apply_desktop_step(task, step)
+            except Exception as exc:  # noqa: BLE001
+                first = str(exc).splitlines()[0] if str(exc) else "단계 실행 오류"
+                return {
+                    "status": "error",
+                    "message": f"{index}번째 단계 실패: {mask_text(first, 300)}",
+                    "detail": f"단계: {step}\n\n{traceback.format_exc()[-2500:]}",
+                }
+            pause = int(step.get("pauseAfterMs") or 0)
+            if pause:
+                time.sleep(min(5.0, pause / 1000.0))
+        self._progress("모든 단계를 실행했습니다.")
+        return {
+            "status": "success",
+            "message": f"{len(steps)}개 단계를 실행했습니다.",
+            "detail": f"저장된 파일: {len(self._saved_downloads)}개",
+        }
+
     # ------------------------------------------------------------------ execution
     def _needs_login_wait(self, task: dict) -> bool:
         if task.get("waitForLogin"):
@@ -462,6 +751,10 @@ class Engine:
         return any(isinstance(s, dict) and s.get("type") == "wait_for_login" for s in task.get("steps") or [])
 
     def _execute(self, task: dict) -> dict:
+        if not self._needs_playwright(task):
+            self._progress("PC 자동화 단계를 실행합니다 (브라우저를 새로 띄우지 않습니다).")
+            return self._run_desktop_steps(task)
+
         from playwright.sync_api import sync_playwright
 
         headless = task.get("windowMode") == "background"
@@ -1026,7 +1319,7 @@ class Engine:
             label = step.get("description") or step.get("selector") or step.get("url") or step.get("type")
             self._progress(f"[{index}/{len(steps)}] {step.get('type')} · {mask_text(str(label), 120)}")
             try:
-                self._apply_step(context, page, step)
+                self._apply_step(context, page, step, task)
             except Exception as exc:  # noqa: BLE001
                 shot = self._screenshot(page, task, f"step{index}")
                 first = str(exc).splitlines()[0] if str(exc) else "단계 실행 오류"
@@ -1049,9 +1342,14 @@ class Engine:
             "detail": f"최종 주소: {self._safe_url(page)}",
         }
 
-    def _apply_step(self, context, page, step: dict) -> None:
+    def _apply_step(self, context, page, step: dict, task: dict | None = None) -> None:
         stype = step.get("type")
         timeout = int(step.get("timeoutMs") or 30_000)
+        if stype in ("launch_app", "screen_click", "type_text", "key_press", "open_url", "download_url", "browser_bookmark", "browser_steps"):
+            if task is None:
+                raise RuntimeError("PC 단계를 실행하려면 작업 정보가 필요합니다.")
+            self._apply_desktop_step(task, step)
+            return
         if stype == "goto":
             self._goto(page, step.get("url") or "")
             return

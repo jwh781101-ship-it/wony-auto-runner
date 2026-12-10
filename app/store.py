@@ -21,6 +21,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "browserChannel": "auto",
     "keepRunHistory": 300,
     "minimizeToTray": True,
+    # v2: PC ↔ 브라우저 확장 로컬 브리지
+    "bridgeEnabled": True,
+    "bridgePort": 17891,
 }
 
 EXPORT_FORMAT = "wony-auto-runner/tasks"
@@ -113,12 +116,29 @@ STEP_TYPES = (
     "scroll",
     "screenshot",
     "wait_for_login",
+    # v2: PC(OS) 자동화
+    "launch_app",
+    "screen_click",
+    "type_text",
+    "key_press",
+    "open_url",
+    "download_url",
+    # v2: 브라우저 확장(현재 창) 연동
+    "browser_bookmark",
+    "browser_steps",
 )
 
+#: Playwright(새 창)로 실행하는 기존 웹 단계
+LEGACY_BROWSER_STEPS = {"goto", "click", "fill", "press", "select", "waitFor", "scroll", "screenshot"}
+#: PC 프로그램이 직접 하는 단계
+OS_STEPS = {"launch_app", "screen_click", "type_text", "key_press", "open_url", "download_url", "wait"}
+#: 브라우저 확장에 맡기는 단계
+BRIDGE_STEPS = {"browser_bookmark", "browser_steps", "wait_for_login"}
 
-def normalize_steps(raw: Any) -> list[dict]:
+
+def normalize_steps(raw: Any, depth: int = 0) -> list[dict]:
     steps: list[dict] = []
-    if not isinstance(raw, list):
+    if not isinstance(raw, list) or depth > 3:
         return steps
     for item in raw:
         if not isinstance(item, dict):
@@ -126,8 +146,12 @@ def normalize_steps(raw: Any) -> list[dict]:
         stype = str(item.get("type") or item.get("action") or "").strip()
         if stype not in STEP_TYPES:
             continue
-        step: dict[str, Any] = {"type": stype, "description": str(item.get("description") or "")[:200]}
-        if stype in ("click", "fill", "press", "select", "waitFor", "scroll", "wait_for_login"):
+        step: dict[str, Any] = {
+            "type": stype,
+            "description": str(item.get("description") or "")[:200],
+            "enabled": item.get("enabled") is not False,
+        }
+        if stype in ("click", "fill", "press", "select", "waitFor", "scroll"):
             step["selector"] = str(item.get("selector") or "").strip()
         if stype in ("goto", "wait_for_login"):
             step["url"] = str(item.get("url") or "").strip()
@@ -139,10 +163,13 @@ def normalize_steps(raw: Any) -> list[dict]:
         if stype == "wait_for_login":
             step["timeoutMs"] = _to_int(item.get("timeoutMs"), 600000, 30000, 3_600_000)
             step["message"] = str(item.get("message") or "")[:200]
+            step["selector"] = str(item.get("selector") or "").strip()
         if stype in ("fill", "select"):
             step["value"] = str(item.get("value") or "")
             if item.get("secret"):
                 step["secret"] = True
+            if item.get("secretRef"):
+                step["secretRef"] = str(item.get("secretRef"))[:40]
         if stype == "press":
             step["key"] = str(item.get("key") or "Enter")
         if stype in ("wait", "scroll"):
@@ -151,8 +178,49 @@ def normalize_steps(raw: Any) -> list[dict]:
             step["amount"] = _to_int(item.get("amount"), 600, -20000, 20000)
         if item.get("pauseAfterMs"):
             step["pauseAfterMs"] = _to_int(item.get("pauseAfterMs"), 0, 0, 60000)
-        if item.get("timeoutMs") and stype != "wait_for_login":
+        if item.get("timeoutMs") and stype not in ("wait_for_login", "browser_steps"):
             step["timeoutMs"] = _to_int(item.get("timeoutMs"), 30000, 1000, 300000)
+
+        # ---------------------------------------------------- v2: PC 자동화
+        if stype == "launch_app":
+            step["path"] = str(item.get("path") or "").strip().strip('"')[:500]
+            step["args"] = str(item.get("args") or "")[:500]
+            step["cwd"] = str(item.get("cwd") or "").strip()[:500]
+            step["wait"] = bool(item.get("wait"))
+            step["waitSeconds"] = _to_int(item.get("waitSeconds"), 20, 1, 600)
+        if stype == "screen_click":
+            step["x"] = _to_int(item.get("x"), 0, 0, 100000)
+            step["y"] = _to_int(item.get("y"), 0, 0, 100000)
+            button = str(item.get("button") or "left").lower()
+            step["button"] = button if button in ("left", "double", "right", "middle") else "left"
+        if stype == "type_text":
+            step["text"] = str(item.get("text") or "")[:2000]
+            if item.get("secretRef"):
+                step["secretRef"] = str(item.get("secretRef"))[:40]
+            step["intervalMs"] = _to_int(item.get("intervalMs"), 12, 0, 1000)
+        if stype == "key_press":
+            step["keys"] = str(item.get("keys") or "Enter")[:40]
+        if stype == "open_url":
+            step["url"] = str(item.get("url") or "").strip()
+            mode = str(item.get("mode") or "current").lower()
+            step["mode"] = "default" if mode == "default" else "current"
+            step["keepCurrentPage"] = item.get("keepCurrentPage") is not False
+        if stype == "download_url":
+            step["url"] = str(item.get("url") or "").strip()
+            step["filename"] = str(item.get("filename") or "").strip()[:200]
+            step["dir"] = str(item.get("dir") or "").strip()[:500]
+
+        # ---------------------------------------------------- v2: 브라우저 확장
+        if stype == "browser_bookmark":
+            step["title"] = str(item.get("title") or item.get("bookmarkTitle") or "").strip()[:200]
+            step["url"] = str(item.get("url") or "").strip()
+            step["waitDoneMs"] = _to_int(item.get("waitDoneMs"), 0, 0, 900000)
+        if stype == "browser_steps":
+            step["steps"] = normalize_steps(item.get("steps"), depth + 1)
+            step["startUrl"] = str(item.get("startUrl") or "").strip()
+            step["keepCurrentPage"] = item.get("keepCurrentPage") is not False
+            step["waitForLogin"] = bool(item.get("waitForLogin"))
+            step["timeoutSeconds"] = _to_int(item.get("timeoutSeconds"), 600, 10, 7200)
         steps.append(step)
     return steps
 
@@ -219,10 +287,12 @@ class Store:
                     value = _to_int(value, 15, 0, 720)
                 if key == "keepRunHistory":
                     value = _to_int(value, 300, 20, 5000)
-                if key in ("autostart", "openDashboardOnStart", "minimizeToTray"):
+                if key in ("autostart", "openDashboardOnStart", "minimizeToTray", "bridgeEnabled"):
                     value = bool(value)
                 if key in ("defaultDownloadDir", "browserChannel"):
                     value = str(value or "").strip()
+                if key == "bridgePort":
+                    value = _to_int(value, 17891, 1024, 65535)
                 self._settings[key] = value
             self.save_settings()
             return copy.deepcopy(self._settings)
@@ -295,7 +365,7 @@ class Store:
         return tail_jsonl(self.runs_path, limit=limit)
 
     # ------------------------------------------------------------------ import/export
-    def export_payload(self) -> dict:
+    def export_payload(self, include_secrets: bool = False) -> dict:
         tasks = []
         for task in self.tasks():
             item = copy.deepcopy(task)
@@ -303,12 +373,16 @@ class Store:
             item.pop("lastSlot", None)
             item.pop("createdAt", None)
             item.pop("updatedAt", None)
+            # 기본값: 비밀번호 값은 내보내지 않는다(이름만 남긴다).
+            if not include_secrets:
+                item["steps"] = scrub_steps(item.get("steps") or [])
             tasks.append(item)
         return {
             "app": "WonyAutoRunner",
             "format": EXPORT_FORMAT,
             "version": EXPORT_VERSION,
             "exportedAt": iso(),
+            "secretsIncluded": bool(include_secrets),
             "tasks": tasks,
         }
 
@@ -343,6 +417,23 @@ def parse_import_bytes(data: bytes) -> Any:
     if not text:
         raise ValueError("빈 파일입니다.")
     return json.loads(text)
+
+
+def scrub_steps(steps: Any) -> list[dict]:
+    """내보내기용 단계 사본 — 비밀번호 값은 빼고 이름(secretRef)만 남긴다."""
+    out: list[dict] = []
+    for step in steps if isinstance(steps, list) else []:
+        if not isinstance(step, dict):
+            continue
+        item = copy.deepcopy(step)
+        if item.get("secretRef"):
+            item.pop("text", None)
+        if item.get("secret"):
+            item["value"] = ""
+        if isinstance(item.get("steps"), list):
+            item["steps"] = scrub_steps(item["steps"])
+        out.append(item)
+    return out
 
 
 def summarize_run(task: dict, status: str, message: str, duration: float, trigger: str) -> dict:

@@ -310,3 +310,83 @@ textarea { resize: vertical; font-family: Consolas, "D2Coding", monospace; font-
   z-index: 100; max-width: 80vw;
 }
 .toast.error { background: #b91c1c; }
+
+/* ---------------- v2: 분류별 단계 빌더 ---------------- */
+.step-add {
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+  padding: 10px; border: 1px dashed var(--line); border-radius: 12px; background: #fbfcff;
+}
+.step-add select {
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px;
+  background: #fff; font: inherit; font-size: 13px;
+}
+#addCategory { min-width: 190px; }
+#addType { min-width: 200px; }
+
+.step-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.step-card {
+  border: 1px solid var(--line); border-radius: 12px; background: #fff;
+  padding: 8px 10px; box-shadow: 0 1px 2px rgba(17,24,39,.04);
+}
+.step-card.off { opacity: .55; background: #f8fafc; }
+.step-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.step-num {
+  width: 22px; height: 22px; border-radius: 7px; background: #eef2ff; color: #3730a3;
+  display: grid; place-items: center; font-size: 12px; font-weight: 700;
+}
+.step-cat { font-size: 12px; color: var(--muted); }
+.step-kind { font-weight: 700; font-size: 13px; }
+.step-head .spacer { flex: 1; }
+.step-fields { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; align-items: flex-end; }
+.mini-field { display: flex; flex-direction: column; gap: 2px; font-size: 11.5px; color: var(--muted); }
+.mini-field span { font-size: 11px; }
+.mini-field input, .mini-field select {
+  padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; font: inherit; font-size: 12.5px;
+  background: #fff; min-width: 130px;
+}
+.mini-field.wide { flex: 1; min-width: 240px; }
+.mini-field.wide input { width: 100%; }
+.mini-field.narrow input { width: 84px; min-width: 84px; }
+.mini-check { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+.mini-check input { margin: 0; }
+.step-fields .btn { height: 30px; }
+.step-extra { margin-top: 6px; display: flex; gap: 6px; }
+.sub-steps { margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap; }
+.sub-steps.empty { font-size: 11.5px; color: var(--muted); }
+.sub-chip { font-size: 11.5px; background: #f5f3ff; color: #5b21b6; border-radius: 6px; padding: 2px 6px; }
+.frame-tag { font-size: 10.5px; background: #fff7ed; color: #c2410c; border-radius: 6px; padding: 1px 6px; }
+.icon { background: none; border: 0; cursor: pointer; font-size: 13px; color: var(--muted); padding: 4px 6px; border-radius: 6px; }
+.icon:hover { background: #f1f5f9; color: var(--ink); }
+.record-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.btn.accent { background: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe; }
+
+/* ---------------- v2: 템플릿 ---------------- */
+.template-list { display: flex; flex-direction: column; gap: 10px; }
+.template-card {
+  display: flex; gap: 12px; justify-content: space-between; align-items: center;
+  border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: #fbfcff;
+}
+.template-name { font-weight: 700; }
+.template-desc { font-size: 12.5px; color: var(--muted); margin: 2px 0 4px; }
+
+/* ---------------- v2: 설정(브리지·비밀번호) ---------------- */
+.settings-block {
+  border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin: 12px 0; background: #fbfcff;
+}
+.settings-block h3 { font-size: 14px; margin-bottom: 8px; }
+.secret-list { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 8px; }
+.secret-row { display: flex; align-items: center; gap: 10px; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+.secret-row code { background: #eef2ff; }
+.secret-row .muted { flex: 1; }
+.secret-add { display: flex; gap: 8px; flex-wrap: wrap; }
+.secret-add input {
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; font: inherit; font-size: 13px; background: #fff;
+}
+#secretName { width: 200px; }
+#secretValue { width: 220px; }
+.bridge-ok { color: #047857; font-weight: 700; font-size: 12.5px; }
+.muted.bad, .bad { color: var(--red); font-size: 12.5px; }
+.banner.info { background: #eff6ff; border: 1px solid #bfdbfe; color: #1e3a8a; }
+.chip.bridge::before { background: #94a3b8; }
+.chip.bridge.on { background: #064e3b; color: #d1fae5; }
+.chip.bridge.on::before { background: #34d399; }

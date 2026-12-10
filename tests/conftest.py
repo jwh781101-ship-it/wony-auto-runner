@@ -1,4 +1,5 @@
 import os
+import socket
 import sys
 from pathlib import Path
 
@@ -24,13 +25,22 @@ def store(tmp_path):
     return Store(base=tmp_path / "data")
 
 
+def free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
 @pytest.fixture
 def server(store):
     from app.engine import Engine
     from app.server import AppServer
 
+    store.update_settings({"bridgePort": free_port()})
     engine = Engine(store)
+    engine.start_bridge()
     srv = AppServer(store, engine, port=0)
     srv.start()
     yield srv
     srv.stop()
+    engine.shutdown()

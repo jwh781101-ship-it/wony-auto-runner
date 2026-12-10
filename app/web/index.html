@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>WonyAutoRunner · 웹 자동화 도우미</title>
+<title>WonyAutoRunner · 통합 자동화</title>
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -12,11 +12,13 @@
     <span class="logo">W</span>
     <div class="brand-text">
       <h1>WonyAutoRunner</h1>
-      <p>노조 업무 자동화 도우미 · v<span id="version">__WONY_VERSION__</span></p>
+      <p>노조 업무 통합 자동화 · v<span id="version">__WONY_VERSION__</span></p>
     </div>
   </div>
   <div class="topbar-right">
     <span class="chip" id="statusChip">확인 중…</span>
+    <span class="chip bridge" id="bridgeChip" title="WonyAutoExtension 연결 상태">확장 확인 중…</span>
+    <button class="btn ghost" id="btnTemplates">🧩 템플릿</button>
     <button class="btn ghost" id="btnLogin">🔑 로그인 브라우저</button>
     <button class="btn ghost" id="btnSettings">⚙️ 설정</button>
     <button class="btn ghost danger" id="btnQuit">프로그램 종료</button>
@@ -78,11 +80,11 @@
       <div class="grid-2">
         <label class="field">
           <span>작업 이름 <b class="req">*</b></span>
-          <input id="fName" type="text" maxlength="80" placeholder="예: 카카오 상담 자동백업">
+          <input id="fName" type="text" maxlength="80" placeholder="예: KB 거래내역 조회·엑셀">
         </label>
         <label class="field">
-          <span>시작 URL</span>
-          <input id="fUrl" type="text" placeholder="https://business.kakao.com/...">
+          <span>시작 URL (선택)</span>
+          <input id="fUrl" type="text" placeholder="https://obank.kbstar.com">
         </label>
       </div>
       <label class="field">
@@ -93,32 +95,27 @@
       <div class="field">
         <span>실행 방식</span>
         <div class="seg">
-          <button type="button" class="seg-btn active" data-mode="steps">🎬 클릭·입력 단계 재생</button>
-          <button type="button" class="seg-btn" data-mode="script">🧩 북마클릿 / JS 코드</button>
+          <button type="button" class="seg-btn active" data-mode="steps">🎬 단계 재생 (PC · 현재 브라우저)</button>
+          <button type="button" class="seg-btn" data-mode="script">🧩 북마클릿 / JS 코드 (새 창)</button>
         </div>
-        <p class="hint" id="modeHint">녹화하기로 클릭·입력을 기록하면 그대로 재생합니다. 은행 계좌조회·엑셀저장처럼 순서가 있는 일에 좋습니다.</p>
+        <p class="hint" id="modeHint">분류별 단계를 순서대로 실행합니다. 브라우저 단계는 지금 쓰는 크롬/엣지 탭에서 실행됩니다.</p>
       </div>
 
       <div id="stepsPane">
-        <div class="record-row">
-          <button class="btn accent" id="btnRecord" type="button">🎬 녹화하기</button>
-          <span class="hint" id="recordHint">브라우저가 열리면 평소처럼 클릭·입력하세요. iframe 안의 버튼도 기록됩니다.</span>
+        <div class="step-add">
+          <select id="addCategory" title="분류"></select>
+          <select id="addType" title="동작"></select>
+          <button class="btn accent" id="btnAddStep" type="button">+ 단계 추가</button>
+          <span class="hint">분류를 고르면 그 분류의 동작이 추가됩니다. 추가한 뒤 빈칸을 채우세요.</span>
         </div>
-        <div id="stepsList" class="steps"></div>
-        <div class="steps-foot">
-          <select id="addStepType" class="select small">
-            <option value="click">클릭</option>
-            <option value="fill">입력</option>
-            <option value="goto">페이지 이동</option>
-            <option value="waitFor">요소 기다리기</option>
-            <option value="wait">잠시 대기</option>
-            <option value="press">키 누르기</option>
-            <option value="select">드롭다운 선택</option>
-            <option value="scroll">스크롤</option>
-            <option value="wait_for_login">은행 로그인 대기</option>
-          </select>
-          <button class="btn tiny" id="btnAddStep" type="button">+ 단계 추가</button>
-          <span class="hint">엑셀·CSV 다운로드는 자동으로 저장 폴더에 저장되고 기록에 남습니다.</span>
+        <div id="stepsList" class="step-list"></div>
+        <p class="hint" style="margin:8px 2px 0">
+          🖱️ 위치 찍기: 버튼을 누르고 3초 안에 마우스를 클릭할 곳에 올려 두면 좌표가 자동으로 들어갑니다.
+          끈 단계(체크 해제)는 실행하지 않습니다.
+        </p>
+        <div class="record-row" style="margin-top:10px">
+          <button class="btn accent" id="btnRecord" type="button">🎬 녹화하기 (브라우저 클릭·입력)</button>
+          <span class="hint" id="recordHint">브라우저가 열리면 평소처럼 클릭·입력하세요. iframe 안의 버튼도 기록됩니다.</span>
         </div>
       </div>
 
@@ -141,31 +138,9 @@
         </div>
       </div>
 
-      <div class="login-block">
-        <label class="check">
-          <input type="checkbox" id="fWaitLogin">
-          <span>은행 로그인 대기 (사람이 인증한 뒤 자동으로 이어서 실행)</span>
-        </label>
-        <div class="login-fields" id="loginFields">
-          <label class="field">
-            <span>로그인 완료 요소 선택자 (선택)</span>
-            <input id="fLoginSelector" type="text" placeholder="예: #mainFrame, .account-summary">
-          </label>
-          <label class="field">
-            <span>로그인 완료 URL에 포함될 문자열 (선택)</span>
-            <input id="fLoginUrl" type="text" placeholder="예: /main.do">
-          </label>
-          <label class="field">
-            <span>최대 대기(분)</span>
-            <input id="fLoginTimeout" type="number" min="1" max="60" value="10">
-          </label>
-        </div>
-        <p class="hint">인증서·간편인증은 담당자가 직접 합니다. 실행 중 대시보드의 “로그인 완료 · 계속” 으로 건너뛸 수도 있습니다.</p>
-      </div>
-
       <div class="grid-3">
         <label class="field">
-          <span>실행 창</span>
+          <span>실행 창 (기존 웹 단계)</span>
           <select id="fWindow">
             <option value="visible">화면 보면서 실행</option>
             <option value="background">백그라운드(창 없이)</option>
@@ -235,18 +210,37 @@
       <button class="icon" data-close="recordModal">✕</button>
     </div>
     <div class="modal-body">
+      <p class="hint" id="recordTargetHint">브라우저가 열리면 평소처럼 클릭·입력하고, 화면 왼쪽 아래 <b>저장</b>을 누르세요.</p>
       <label class="field">
         <span>시작 URL</span>
         <input id="rUrl" type="text" placeholder="https://...">
       </label>
       <div class="record-status" id="recordStatus">대기 중</div>
-      <p class="hint">녹화가 시작되면 Edge/Chrome 창이 열립니다. 평소처럼 클릭·입력하고(은행 iframe 포함), 화면 왼쪽 아래 <b>저장</b>을 누르면 단계로 들어옵니다.</p>
+      <p class="hint">은행 iframe 안 클릭도 기록됩니다. 은행은 로그인한 탭에서 시작하려면 시작 URL을 조회 화면 주소로 두세요.</p>
     </div>
     <div class="modal-foot">
       <button class="btn ghost" id="btnRecordCancel">녹화 취소</button>
       <div class="spacer"></div>
       <button class="btn primary" id="btnRecordStart">녹화 시작</button>
       <button class="btn ghost" data-close="recordModal">닫기</button>
+    </div>
+  </div>
+</div>
+
+<!-- ================= 템플릿 ================= -->
+<div class="modal hidden" id="templateModal">
+  <div class="modal-panel">
+    <div class="modal-head">
+      <h2>🧩 원클릭 템플릿</h2>
+      <button class="icon" data-close="templateModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <p class="hint">좌표·비밀번호·북마크 이름·조회 단계는 빈칸으로 들어옵니다. 작업을 만든 뒤 내 환경에 맞게 채우세요.</p>
+      <div id="templateList" class="template-list"></div>
+    </div>
+    <div class="modal-foot">
+      <div class="spacer"></div>
+      <button class="btn ghost" data-close="templateModal">닫기</button>
     </div>
   </div>
 </div>
@@ -259,7 +253,7 @@
       <button class="icon" data-close="loginModal">✕</button>
     </div>
     <div class="modal-body">
-      <p class="hint">한 번만 로그인해 두면 이 PC에 세션이 저장되어, 예약 실행 때 다시 로그인하지 않아도 됩니다. (은행은 인증서·간편인증 특성상 만료될 수 있습니다.)</p>
+      <p class="hint">새 창(Playwright)으로 여는 로그인입니다. 지금 쓰는 크롬/엣지를 그대로 쓰려면 확장을 연결하고 단계의 <b>로그인 대기</b>를 쓰세요.</p>
       <label class="field">
         <span>사이트 주소</span>
         <input id="lUrl" type="text" placeholder="https://business.kakao.com/...">
@@ -277,7 +271,7 @@
 
 <!-- ================= 설정 ================= -->
 <div class="modal hidden" id="settingsModal">
-  <div class="modal-panel">
+  <div class="modal-panel wide">
     <div class="modal-head">
       <h2>⚙️ 설정</h2>
       <button class="icon" data-close="settingsModal">✕</button>
@@ -298,7 +292,7 @@
           <p class="hint">PC가 꺼져 있어 놓친 예약을 이 시간 안에서만 실행합니다.</p>
         </label>
         <label class="field">
-          <span>사용 브라우저</span>
+          <span>사용 브라우저 (기존 웹 단계)</span>
           <select id="sChannel">
             <option value="auto">자동 (Edge 우선)</option>
             <option value="msedge">Microsoft Edge</option>
@@ -306,6 +300,39 @@
           </select>
         </label>
       </div>
+
+      <div class="settings-block">
+        <h3>🧩 브라우저 확장 연결 (WonyAutoExtension)</h3>
+        <label class="check">
+          <input type="checkbox" id="sBridge">
+          <span>PC ↔ 확장 로컬 브리지 사용 (127.0.0.1)</span>
+        </label>
+        <div class="grid-2" style="margin-top:8px">
+          <label class="field">
+            <span>포트</span>
+            <input id="sBridgePort" type="number" min="1024" max="65535" value="17891">
+            <p class="hint">확장 옵션 → PC 프로그램 연결의 포트와 같아야 합니다.</p>
+          </label>
+          <div class="field">
+            <span>연결 상태</span>
+            <div id="sBridgeStatus" class="muted">확인 중…</div>
+            <button class="btn tiny" id="btnBridgeTest" type="button">연결 확인</button>
+          </div>
+        </div>
+        <p class="hint">확장이 켜져 있으면 “지금 브라우저에서 열기 · 북마크 실행 · 조회 단계 · 로그인 대기”를 확장이 실행하고 결과를 돌려줍니다.</p>
+      </div>
+
+      <div class="settings-block">
+        <h3>🔒 비밀번호 보관함 (로컬 저장 · 작업 파일에 값이 들어가지 않음)</h3>
+        <div id="secretList" class="secret-list"></div>
+        <div class="secret-add">
+          <input id="secretName" type="text" placeholder="이름 (예: kb_account_pw)" maxlength="40">
+          <input id="secretValue" type="password" placeholder="비밀번호 값" autocomplete="new-password">
+          <button class="btn tiny primary" id="btnSaveSecret" type="button">등록</button>
+        </div>
+        <p class="hint">단계의 ‘키보드 입력’에서 이 이름을 고르면 값은 화면·기록·내보내기에 나타나지 않습니다. Windows 에서는 DPAPI 로 암호화됩니다.</p>
+      </div>
+
       <div class="info-box">
         <div><b>브라우저</b>: <span id="sBrowser">-</span></div>
         <div><b>프로필</b>: <code id="sProfile">-</code></div>

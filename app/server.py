@@ -17,8 +17,10 @@ from urllib.parse import urlsplit
 
 from . import schedule as sched
 from .engine import Engine
+from . import osauto
 from .paths import IS_WINDOWS, data_dir, logs_dir, profile_dir, resource
 from .store import Store, parse_import_bytes
+from .templates import get_template, list_templates
 from .util import LOG, iso, now
 from .version import VERSION, APP_NAME
 
@@ -138,6 +140,10 @@ class AppServer:
             "serverTime": iso(),
             "settings": self.store.settings,
             "browser": self.engine.browser_info,
+            "bridge": self.engine.bridge_status(),
+            "secrets": self.engine.secrets.list(),
+            "templates": list_templates(),
+            "platform": sys.platform,
             "engine": {
                 "busy": self.engine.busy_reason(),
                 "current": self.engine.current,
@@ -196,8 +202,81 @@ class AppServer:
                 if not ok:
                     handler.send_json({"ok": False, "message": message, "settings": self.store.settings}, 400)
                     return True
+            before = self.store.settings
             settings = self.store.update_settings(patch)
-            handler.send_json({"ok": True, "settings": settings})
+            bridge_changed = (
+                bool(before.get("bridgeEnabled")) != bool(settings.get("bridgeEnabled"))
+                or int(before.get("bridgePort") or 0) != int(settings.get("bridgePort") or 0)
+            )
+            if bridge_changed:
+                self.engine.restart_bridge()
+            bridge = self.engine.bridge_status()
+            handler.send_json({"ok": True, "settings": settings, "bridge": bridge})
+            return True
+
+        if method == "GET" and clean == "/api/templates":
+            handler.send_json({"ok": True, "templates": list_templates()})
+            return True
+
+        if method == "POST" and len(parts) == 3 and parts[0] == "api" and parts[1] == "templates":
+            template = get_template(parts[2])
+            if not template:
+                handler.send_json({"ok": False, "message": "템플릿을 찾을 수 없습니다."}, 404)
+                return True
+            created = self.store.add(dict(template["task"]))
+            handler.send_json({"ok": True, "task": created, "template": template["id"]})
+            return True
+
+        if method == "GET" and clean == "/api/bridge/status":
+            handler.send_json({"ok": True, "bridge": self.engine.bridge_status()})
+            return True
+
+        if method == "POST" and clean == "/api/bridge/test":
+            status = self.engine.bridge_status()
+            if not status.get("extensionConnected"):
+                handler.send_json(
+                    {
+                        "ok": False,
+                        "bridge": status,
+                        "message": "브라우저 확장이 연결되어 있지 않습니다. 크롬/엣지에서 WonyAutoExtension 을 켜고 옵션의 PC 프로그램 연결 포트를 확인해 주세요.",
+                    },
+                    409,
+                )
+                return True
+            result = self.engine.bridge.send("ping", {}, timeout=8)
+            ok = result.get("status") == "success"
+            handler.send_json(
+                {
+                    "ok": ok,
+                    "bridge": self.engine.bridge_status(),
+                    "result": result,
+                    "message": result.get("message") if ok else (result.get("message") or "확장 응답이 없습니다"),
+                },
+                200 if ok else 409,
+            )
+            return True
+
+        if method == "GET" and clean == "/api/pointer":
+            handler.send_json(osauto.pointer_position())
+            return True
+
+        if method == "GET" and clean == "/api/secrets":
+            handler.send_json({"ok": True, "items": self.engine.secrets.list(), "platform": sys.platform})
+            return True
+
+        if method == "POST" and clean == "/api/secrets":
+            data = self._json_body(body)
+            try:
+                info = self.engine.secrets.set(str(data.get("name") or ""), str(data.get("value") or ""))
+            except ValueError as exc:
+                handler.send_json({"ok": False, "message": str(exc)}, 400)
+                return True
+            handler.send_json({"ok": True, "item": info, "items": self.engine.secrets.list()})
+            return True
+
+        if method == "DELETE" and len(parts) == 3 and parts[0] == "api" and parts[1] == "secrets":
+            removed = self.engine.secrets.delete(parts[2])
+            handler.send_json({"ok": removed, "items": self.engine.secrets.list()})
             return True
 
         if method == "POST" and clean == "/api/tasks":

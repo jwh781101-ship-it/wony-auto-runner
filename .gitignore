@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+build/
+dist/
+*.egg-info/
+smoke.json
+smoke-out.json
+browser-profile/
+data/
+.DS_Store

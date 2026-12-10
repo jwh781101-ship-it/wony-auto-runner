@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><title>테스트 메인</title></head>
+<body>
+  <h1 id="title">WonyAutoRunner 테스트 메인</h1>
+  <button id="finish" onclick="document.getElementById('result').textContent='finish-clicked';window._AUTO_RUNNER_DONE='finish-clicked'">완료</button>
+  <p id="result">-</p>
+  <iframe id="mainFrame" src="frame.html" width="420" height="110" title="iframe 테스트"></iframe>
+  <p><a id="dl" href="report.xlsx" download="거래내역.xlsx">엑셀 다운로드</a></p>
+</body>
+</html>

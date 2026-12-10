@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WonyAutoRunner · 웹 자동화 도우미</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">W</span>
+    <div class="brand-text">
+      <h1>WonyAutoRunner</h1>
+      <p>노조 업무 자동화 도우미 · v<span id="version">__WONY_VERSION__</span></p>
+    </div>
+  </div>
+  <div class="topbar-right">
+    <span class="chip" id="statusChip">확인 중…</span>
+    <button class="btn ghost" id="btnLogin">🔑 로그인 브라우저</button>
+    <button class="btn ghost" id="btnSettings">⚙️ 설정</button>
+    <button class="btn ghost danger" id="btnQuit">프로그램 종료</button>
+  </div>
+</header>
+
+<main>
+  <section id="banner" class="banner hidden"></section>
+
+  <section class="card now-card" id="nowCard">
+    <div class="now-left">
+      <div class="now-title" id="nowTitle">대기 중</div>
+      <div class="now-sub" id="nowSub">예약된 작업이 없으면 아무 일도 하지 않습니다.</div>
+    </div>
+    <div class="now-right" id="nowActions"></div>
+  </section>
+  <div class="progress-log hidden" id="runLogBox"><div id="runLog"></div></div>
+
+  <section class="toolbar">
+    <div>
+      <h2>내 작업</h2>
+      <p class="muted" id="taskSummary"></p>
+    </div>
+    <div class="toolbar-actions">
+      <button class="btn ghost" id="btnExport">📤 작업 내보내기</button>
+      <label class="btn ghost" for="importFile">📥 작업 가져오기</label>
+      <input type="file" id="importFile" accept=".json,application/json" hidden>
+      <button class="btn primary" id="btnNew">+ 새 작업</button>
+    </div>
+  </section>
+
+  <section id="taskList" class="task-grid"></section>
+
+  <section class="card">
+    <div class="section-head">
+      <h2>최근 실행 기록</h2>
+      <button class="btn tiny ghost" id="btnRefresh">새로고침</button>
+    </div>
+    <div id="runs" class="run-list"></div>
+  </section>
+
+  <footer class="foot">
+    <span>데이터 폴더: <code id="dataDir">-</code></span>
+    <span>·</span>
+    <button class="link" data-open="data">데이터 폴더 열기</button>
+    <button class="link" data-open="logs">로그 폴더 열기</button>
+    <button class="link" data-open="downloads">다운로드 폴더 열기</button>
+  </footer>
+</main>
+
+<!-- ================= 작업 편집 ================= -->
+<div class="modal hidden" id="taskModal">
+  <div class="modal-panel wide">
+    <div class="modal-head">
+      <h2 id="taskModalTitle">새 작업</h2>
+      <button class="icon" data-close="taskModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="grid-2">
+        <label class="field">
+          <span>작업 이름 <b class="req">*</b></span>
+          <input id="fName" type="text" maxlength="80" placeholder="예: 카카오 상담 자동백업">
+        </label>
+        <label class="field">
+          <span>시작 URL</span>
+          <input id="fUrl" type="text" placeholder="https://business.kakao.com/...">
+        </label>
+      </div>
+      <label class="field">
+        <span>메모</span>
+        <input id="fNote" type="text" maxlength="200" placeholder="이 작업이 무엇을 하는지 적어 두세요 (선택)">
+      </label>
+
+      <div class="field">
+        <span>실행 방식</span>
+        <div class="seg">
+          <button type="button" class="seg-btn active" data-mode="steps">🎬 클릭·입력 단계 재생</button>
+          <button type="button" class="seg-btn" data-mode="script">🧩 북마클릿 / JS 코드</button>
+        </div>
+        <p class="hint" id="modeHint">녹화하기로 클릭·입력을 기록하면 그대로 재생합니다. 은행 계좌조회·엑셀저장처럼 순서가 있는 일에 좋습니다.</p>
+      </div>
+
+      <div id="stepsPane">
+        <div class="record-row">
+          <button class="btn accent" id="btnRecord" type="button">🎬 녹화하기</button>
+          <span class="hint" id="recordHint">브라우저가 열리면 평소처럼 클릭·입력하세요. iframe 안의 버튼도 기록됩니다.</span>
+        </div>
+        <div id="stepsList" class="steps"></div>
+        <div class="steps-foot">
+          <select id="addStepType" class="select small">
+            <option value="click">클릭</option>
+            <option value="fill">입력</option>
+            <option value="goto">페이지 이동</option>
+            <option value="waitFor">요소 기다리기</option>
+            <option value="wait">잠시 대기</option>
+            <option value="press">키 누르기</option>
+            <option value="select">드롭다운 선택</option>
+            <option value="scroll">스크롤</option>
+            <option value="wait_for_login">은행 로그인 대기</option>
+          </select>
+          <button class="btn tiny" id="btnAddStep" type="button">+ 단계 추가</button>
+          <span class="hint">엑셀·CSV 다운로드는 자동으로 저장 폴더에 저장되고 기록에 남습니다.</span>
+        </div>
+      </div>
+
+      <div id="scriptPane" class="hidden">
+        <label class="field">
+          <span>실행할 코드 (javascript: 로 시작해도 자동 정리됩니다)</span>
+          <textarea id="fScript" rows="8" placeholder="javascript:(()=>{ ... })();"></textarea>
+        </label>
+        <div class="grid-2">
+          <label class="field">
+            <span>완료 조건 (선택)</span>
+            <input id="fWaitFor" type="text" placeholder="예: window._KAKAO_BACKUP_RESULT">
+            <p class="hint">비워 두면 <code>_KAKAO_BACKUP_RESULT</code>, <code>_AUTO_RUNNER_DONE</code>, 화면 진행상태를 자동 감지합니다.</p>
+          </label>
+          <label class="field">
+            <span>페이지 안정화 대기(초)</span>
+            <input id="fSettle" type="number" min="3" max="600" value="20">
+            <p class="hint">완료 신호가 없는 사이트에서 이만큼 기다린 뒤 마칩니다.</p>
+          </label>
+        </div>
+      </div>
+
+      <div class="login-block">
+        <label class="check">
+          <input type="checkbox" id="fWaitLogin">
+          <span>은행 로그인 대기 (사람이 인증한 뒤 자동으로 이어서 실행)</span>
+        </label>
+        <div class="login-fields" id="loginFields">
+          <label class="field">
+            <span>로그인 완료 요소 선택자 (선택)</span>
+            <input id="fLoginSelector" type="text" placeholder="예: #mainFrame, .account-summary">
+          </label>
+          <label class="field">
+            <span>로그인 완료 URL에 포함될 문자열 (선택)</span>
+            <input id="fLoginUrl" type="text" placeholder="예: /main.do">
+          </label>
+          <label class="field">
+            <span>최대 대기(분)</span>
+            <input id="fLoginTimeout" type="number" min="1" max="60" value="10">
+          </label>
+        </div>
+        <p class="hint">인증서·간편인증은 담당자가 직접 합니다. 실행 중 대시보드의 “로그인 완료 · 계속” 으로 건너뛸 수도 있습니다.</p>
+      </div>
+
+      <div class="grid-3">
+        <label class="field">
+          <span>실행 창</span>
+          <select id="fWindow">
+            <option value="visible">화면 보면서 실행</option>
+            <option value="background">백그라운드(창 없이)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>제한 시간(초)</span>
+          <input id="fTimeout" type="number" min="10" max="7200" value="600">
+        </label>
+        <label class="field">
+          <span>다운로드 저장 폴더</span>
+          <input id="fDownloadDir" type="text" placeholder="비우면 내 다운로드\WonyAutoRunner\작업이름">
+        </label>
+      </div>
+
+      <div class="grid-2">
+        <label class="field">
+          <span>예약</span>
+          <select id="fScheduleType">
+            <option value="manual">수동 실행만</option>
+            <option value="daily">매일</option>
+            <option value="weekly">매주 (요일 선택)</option>
+            <option value="monthly">매월 (날짜)</option>
+          </select>
+        </label>
+        <label class="field" id="scheduleTimeField">
+          <span>시각</span>
+          <input id="fScheduleTime" type="time" value="09:00">
+        </label>
+      </div>
+      <div class="field hidden" id="scheduleDaysField">
+        <span>요일</span>
+        <div class="days" id="fDays">
+          <label><input type="checkbox" value="0" checked>월</label>
+          <label><input type="checkbox" value="1" checked>화</label>
+          <label><input type="checkbox" value="2" checked>수</label>
+          <label><input type="checkbox" value="3" checked>목</label>
+          <label><input type="checkbox" value="4" checked>금</label>
+          <label><input type="checkbox" value="5">토</label>
+          <label><input type="checkbox" value="6">일</label>
+        </div>
+      </div>
+      <div class="field hidden" id="scheduleDayField">
+        <span>매월 며칠</span>
+        <input id="fScheduleDay" type="number" min="1" max="31" value="1" style="max-width:120px">
+      </div>
+
+      <label class="check">
+        <input type="checkbox" id="fEnabled" checked>
+        <span>이 작업 사용 (끄면 예약이 실행되지 않습니다)</span>
+      </label>
+    </div>
+    <div class="modal-foot">
+      <button class="btn ghost danger hidden" id="btnDeleteTask">삭제</button>
+      <div class="spacer"></div>
+      <button class="btn ghost" data-close="taskModal">취소</button>
+      <button class="btn primary" id="btnSaveTask">저장</button>
+    </div>
+  </div>
+</div>
+
+<!-- ================= 녹화 ================= -->
+<div class="modal hidden" id="recordModal">
+  <div class="modal-panel">
+    <div class="modal-head">
+      <h2>🎬 동작 녹화</h2>
+      <button class="icon" data-close="recordModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <label class="field">
+        <span>시작 URL</span>
+        <input id="rUrl" type="text" placeholder="https://...">
+      </label>
+      <div class="record-status" id="recordStatus">대기 중</div>
+      <p class="hint">녹화가 시작되면 Edge/Chrome 창이 열립니다. 평소처럼 클릭·입력하고(은행 iframe 포함), 화면 왼쪽 아래 <b>저장</b>을 누르면 단계로 들어옵니다.</p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn ghost" id="btnRecordCancel">녹화 취소</button>
+      <div class="spacer"></div>
+      <button class="btn primary" id="btnRecordStart">녹화 시작</button>
+      <button class="btn ghost" data-close="recordModal">닫기</button>
+    </div>
+  </div>
+</div>
+
+<!-- ================= 로그인 ================= -->
+<div class="modal hidden" id="loginModal">
+  <div class="modal-panel">
+    <div class="modal-head">
+      <h2>🔑 로그인용 브라우저</h2>
+      <button class="icon" data-close="loginModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <p class="hint">한 번만 로그인해 두면 이 PC에 세션이 저장되어, 예약 실행 때 다시 로그인하지 않아도 됩니다. (은행은 인증서·간편인증 특성상 만료될 수 있습니다.)</p>
+      <label class="field">
+        <span>사이트 주소</span>
+        <input id="lUrl" type="text" placeholder="https://business.kakao.com/...">
+      </label>
+      <div class="record-status" id="loginStatus">대기 중</div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn ghost" id="btnLoginClose">창 닫기</button>
+      <div class="spacer"></div>
+      <button class="btn primary" id="btnLoginOpen">브라우저 열기</button>
+      <button class="btn ghost" data-close="loginModal">닫기</button>
+    </div>
+  </div>
+</div>
+
+<!-- ================= 설정 ================= -->
+<div class="modal hidden" id="settingsModal">
+  <div class="modal-panel">
+    <div class="modal-head">
+      <h2>⚙️ 설정</h2>
+      <button class="icon" data-close="settingsModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <label class="check">
+        <input type="checkbox" id="sAutostart">
+        <span>Windows 시작 시 자동으로 실행 (로그인하면 트레이에 뜹니다)</span>
+      </label>
+      <label class="field">
+        <span>기본 다운로드 폴더 (비우면 내 다운로드\WonyAutoRunner)</span>
+        <input id="sDownloadDir" type="text" placeholder="예: C:\Users\me\Downloads\WonyAutoRunner">
+      </label>
+      <div class="grid-2">
+        <label class="field">
+          <span>예약 허용 시간(분)</span>
+          <input id="sGrace" type="number" min="0" max="720" value="15">
+          <p class="hint">PC가 꺼져 있어 놓친 예약을 이 시간 안에서만 실행합니다.</p>
+        </label>
+        <label class="field">
+          <span>사용 브라우저</span>
+          <select id="sChannel">
+            <option value="auto">자동 (Edge 우선)</option>
+            <option value="msedge">Microsoft Edge</option>
+            <option value="chrome">Google Chrome</option>
+          </select>
+        </label>
+      </div>
+      <div class="info-box">
+        <div><b>브라우저</b>: <span id="sBrowser">-</span></div>
+        <div><b>프로필</b>: <code id="sProfile">-</code></div>
+        <div><b>데이터</b>: <code id="sData">-</code></div>
+        <div><b>버전</b>: <span id="sVersion">-</span></div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn ghost" data-open="profile">프로필 폴더</button>
+      <div class="spacer"></div>
+      <button class="btn primary" id="btnSaveSettings">저장</button>
+    </div>
+  </div>
+</div>
+
+<!-- ================= 실행 상세 ================= -->
+<div class="modal hidden" id="runModal">
+  <div class="modal-panel wide">
+    <div class="modal-head">
+      <h2 id="runModalTitle">실행 상세</h2>
+      <button class="icon" data-close="runModal">✕</button>
+    </div>
+    <div class="modal-body" id="runModalBody"></div>
+  </div>
+</div>
+
+<div class="toast hidden" id="toast"></div>
+
+<script>
+  window.__WONY__ = { token: "__WONY_TOKEN__", version: "__WONY_VERSION__", port: __WONY_PORT__ };
+</script>
+<script src="/app.js"></script>
+</body>
+</html>

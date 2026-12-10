@@ -93,6 +93,15 @@ def looks_like_bookmarklet(code: str) -> bool:
     return bool(re.search(r"javascript:", code or "", re.I))
 
 
+FUNCTION_START = re.compile(r"^\s*(async\s+)?(\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>")
+FUNCTION_DECL = re.compile(r"^\s*(async\s+)?function\b")
+
+
+def _looks_like_function(code: str) -> bool:
+    """코드 자체가 함수/화살표 함수면 Playwright가 그대로 호출하도록 둔다."""
+    return bool(FUNCTION_START.match(code) or FUNCTION_DECL.match(code))
+
+
 def clean_filename(name: str) -> str:
     cleaned = "".join("_" if ch in '\\/:*?"<>|' else ch for ch in (name or "")).strip().strip(".")
     return cleaned[:140] or "download"
@@ -680,7 +689,11 @@ class Engine:
 
         self._progress(f"자동화 코드 실행 (길이 {len(code)}자)")
         try:
-            page.evaluate("() => {\n" + code + "\n}")
+            if _looks_like_function(code):
+                # (…) => {…} / function(){…} 형태는 Playwright가 직접 호출한다
+                page.evaluate(code)
+            else:
+                page.evaluate("() => {\n" + code + "\n}")
         except Exception as exc:  # noqa: BLE001
             message = str(exc).splitlines()[0] if str(exc) else "코드 실행 오류"
             shot = self._screenshot(page, task, "script-error")

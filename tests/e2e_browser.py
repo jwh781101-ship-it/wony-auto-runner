@@ -105,10 +105,22 @@ def main() -> int:
             "mode": "script",
             "windowMode": "background",
             "settleSeconds": 5,
-            "script": "() => { window._AUTO_RUNNER_DONE = localStorage.getItem('innerClicked') === '1' ? 'iframe-ok' : 'iframe-missing'; }",
+            "script": "window._AUTO_RUNNER_DONE = localStorage.getItem('innerClicked') === '1' ? 'iframe-ok' : 'iframe-missing';",
         },
     )
     expect("iframe 클릭이 실제로 반영됨", "iframe-ok" in (last.get("message") or ""), last)
+
+    last = run_task(
+        "e2e-arrow-script",
+        {
+            "startUrl": base + "/index.html",
+            "mode": "script",
+            "windowMode": "background",
+            "settleSeconds": 5,
+            "script": "() => { window._AUTO_RUNNER_DONE = 'arrow-ok'; }",
+        },
+    )
+    expect("함수(화살표) 형태 코드 실행", "arrow-ok" in (last.get("message") or ""), last)
 
     last = run_task(
         "e2e-download",

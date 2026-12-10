@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from app.engine import Engine, clean_filename, frame_url_matches, strip_js_prefix
+from app.engine import Engine, _looks_like_function, clean_filename, frame_url_matches, strip_js_prefix
 
 
 def test_strip_js_prefix():
@@ -8,6 +8,20 @@ def test_strip_js_prefix():
     assert strip_js_prefix("  JavaScript: void 0; alert(1)") == "alert(1)"
     assert strip_js_prefix("(()=>{})()") == "(()=>{})()"
     assert strip_js_prefix("") == ""
+
+
+def test_looks_like_function():
+    assert _looks_like_function("() => { window.x = 1; }")
+    assert _looks_like_function("async () => { await 1; }")
+    assert _looks_like_function("(a, b) => a + b")
+    assert _looks_like_function("function () { return 1; }")
+    assert not _looks_like_function("window.x = 1;")
+    assert not _looks_like_function("(()=>{})()")
+
+
+def test_strip_js_prefix_keeps_arrow_function():
+    code = strip_js_prefix("javascript:() => { window._AUTO_RUNNER_DONE = 1; }")
+    assert _looks_like_function(code)
 
 
 def test_clean_filename_removes_windows_forbidden_chars():

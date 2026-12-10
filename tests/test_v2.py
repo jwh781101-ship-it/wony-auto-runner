@@ -432,6 +432,12 @@ def test_api_secrets(server):
     status, payload = call(server, "/api/secrets/kb_pw", "DELETE")
     assert status == 200 and payload["items"] == []
 
+    # 한글 이름도 경로 인코딩으로 삭제할 수 있어야 한다.
+    status, payload = call(server, "/api/secrets", "POST", {"name": "국민은행계좌비번", "value": "1234"})
+    assert status == 200 and payload["item"]["name"] == "국민은행계좌비번"
+    status, payload = call(server, "/api/secrets/%EA%B5%AD%EB%AF%BC%EC%9D%80%ED%96%89%EA%B3%84%EC%A2%8C%EB%B9%84%EB%B2%88", "DELETE")
+    assert status == 200 and payload["items"] == []
+
 
 def test_api_bridge_status_and_test(server):
     status, payload = call(server, "/api/bridge/status")

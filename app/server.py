@@ -13,7 +13,7 @@ import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from . import schedule as sched
 from .engine import Engine
@@ -159,7 +159,7 @@ class AppServer:
     def handle_api(self, handler, method: str, path: str, query: dict, body: bytes) -> bool:
         """True를 돌려주면 이미 응답을 보냈다는 뜻."""
         clean = path.rstrip("/") or "/"
-        parts = [p for p in clean.split("/") if p]
+        parts = [unquote(p) for p in clean.split("/") if p]
 
         if clean == "/api/health":
             handler.send_json(

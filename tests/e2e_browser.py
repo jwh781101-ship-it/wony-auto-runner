@@ -34,6 +34,11 @@ def serve(directory: Path):
 
 
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
+        except (AttributeError, ValueError):
+            pass
     data = Path(tempfile.mkdtemp(prefix="wony-e2e-"))
     os.environ["WONY_DATA_DIR"] = str(data)
     os.environ["WONY_PROFILE_DIR"] = str(data / "profile")

@@ -1,0 +1,81 @@
+name: Build Windows exe
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller pytest
+
+      - name: Unit tests
+        run: python -m pytest -q
+
+      - name: Browser E2E (Edge)
+        env:
+          WONY_E2E_STRICT: "1"
+        run: python tests/e2e_browser.py
+
+      - name: Build onefile exe
+        run: pyinstaller --noconfirm --clean WonyAutoRunner.spec
+
+      - name: Smoke test built exe
+        shell: pwsh
+        run: |
+          $exe = "dist\WonyAutoRunner.exe"
+          if (-not (Test-Path $exe)) { throw "빌드 결과물이 없습니다: $exe" }
+          Write-Host ("exe size: {0:N1} MB" -f ((Get-Item $exe).Length / 1MB))
+          $proc = Start-Process -FilePath $exe -ArgumentList "--smoke-test","--smoke-out","smoke.json","--port","8799" -PassThru -Wait
+          if (Test-Path "smoke.json") { Get-Content "smoke.json" -Raw }
+          $log = Join-Path $env:LOCALAPPDATA "WonyAutoRunner\logs\smoke.txt"
+          if (Test-Path $log) { Get-Content $log }
+          Write-Host "smoke exit code: $($proc.ExitCode)"
+          if ($proc.ExitCode -ne 0) { throw "스모크 테스트 실패 (exit $($proc.ExitCode))" }
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WonyAutoRunner-exe
+          path: dist/WonyAutoRunner.exe
+          retention-days: 30
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $asset = "dist\WonyAutoRunner.exe"
+          gh release create $tag $asset --title "WonyAutoRunner $tag" --notes-file RELEASE_NOTES.md
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "릴리스가 이미 있어 파일만 다시 올립니다."
+            gh release upload $tag $asset --clobber
+          }
+          gh release view $tag --json url,assets

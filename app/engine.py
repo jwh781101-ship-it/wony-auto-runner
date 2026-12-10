@@ -93,7 +93,7 @@ def looks_like_bookmarklet(code: str) -> bool:
     return bool(re.search(r"javascript:", code or "", re.I))
 
 
-FUNCTION_START = re.compile(r"^\s*(async\s+)?(\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>")
+FUNCTION_START = re.compile(r"^\s*(async\s+)?(\([^()]*\)|[A-Za-z_$][\w$]*)\s*=>")
 FUNCTION_DECL = re.compile(r"^\s*(async\s+)?function\b")
 
 

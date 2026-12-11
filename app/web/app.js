@@ -23,6 +23,8 @@ const S = {
   editingId: null,
   editor: null,
   windows: [],
+  profiles: [],
+  profilesMessage: '',
   polling: false,
   picking: false,
   toastTimer: null,
@@ -98,7 +100,12 @@ async function api(path, options = {}) {
 
 function stepSummary(step) {
   switch (step.type) {
-    case 'open_url': return step.url ? hostOf(step.url) : '주소를 적어 주세요';
+    case 'open_url': {
+      if (!step.url) return '주소를 적어 주세요';
+      return step.browser && step.browser !== 'auto'
+        ? `${hostOf(step.url)} · ${browserLabel(step.browser)} ${step.profileName || step.profile || '기본 프로필'}`
+        : hostOf(step.url);
+    }
     case 'focus_window': return step.window ? `${step.window}${step.maximize ? ' · 최대화' : ''}` : '창을 골라 주세요';
     case 'screen_click': return (Number(step.x) || 0) === 0 && (Number(step.y) || 0) === 0
       ? '위치를 찍어 주세요' : `(${step.x}, ${step.y})`;
@@ -114,6 +121,55 @@ function stepSummary(step) {
     case 'download_url': return step.filename || hostOf(step.url);
     default: return META[step.type]?.label || step.type;
   }
+}
+
+function browserLabel(browser) {
+  if (browser === 'chrome') return 'Chrome';
+  if (browser === 'edge') return 'Edge';
+  return '기본 브라우저';
+}
+
+function profileValue(step) {
+  if (!step.browser || step.browser === 'auto') return 'auto';
+  return `${step.browser}|${step.profile || ''}`;
+}
+
+function browserOptions(step) {
+  const list = S.profiles || [];
+  const current = profileValue(step);
+  const seen = new Set(['auto']);
+  let html = `<option value="auto" ${current === 'auto' ? 'selected' : ''}>기본 브라우저 (자동) — 지금 쓰는 브라우저</option>`;
+  ['chrome', 'edge'].forEach((browser) => {
+    const items = list.filter((item) => item.browser === browser);
+    const baseValue = `${browser}|`;
+    seen.add(baseValue);
+    html += `<optgroup label="${browserLabel(browser)}">`;
+    html += `<option value="${baseValue}" ${current === baseValue ? 'selected' : ''}>${browserLabel(browser)} (새 탭 / 기본)</option>`;
+    items.forEach((item) => {
+      seen.add(item.value);
+      html += `<option value="${esc(item.value)}" ${current === item.value ? 'selected' : ''}>${esc(browserLabel(browser))} — ${esc(item.label)}</option>`;
+    });
+    html += '</optgroup>';
+  });
+  if (!seen.has(current)) {
+    const browser = current.split('|')[0];
+    html += `<option value="${esc(current)}" selected>${esc(browserLabel(browser))} — ${esc(step.profileName || step.profile || '저장된 프로필')}</option>`;
+  }
+  return html;
+}
+
+function browserHint(step) {
+  const browser = step.browser || 'auto';
+  if (browser === 'auto') return '지금 쓰는 기본 브라우저에 새 탭으로 열립니다. 로그인은 그대로 유지돼요.';
+  const name = browserLabel(browser);
+  const who = step.profileName || step.profile;
+  const base = who
+    ? `이 ${name} 창에 새 탭으로 열립니다. 이미 켜 둔 프로필이면 그 창에, 꺼 두었으면 새로 띄웁니다.`
+    : `${name}를 프로필 지정 없이 엽니다(보통 마지막에 쓰던 프로필). 다른 계정이면 위에서 프로필을 골라 주세요.`;
+  const profiles = S.profiles || [];
+  if (profiles.length) return base;
+  if (S.profilesMessage) return `${base} (프로필 목록: ${S.profilesMessage})`;
+  return base;
 }
 
 function statusIcon(status) {
@@ -464,6 +520,7 @@ function openEditor(task) {
   renderSchedule();
   openModal('editorModal');
   loadWindows(false);
+  loadProfiles(false);
   setTimeout(() => $('#fName').focus(), 80);
 }
 
@@ -479,13 +536,26 @@ function stepCard(step, index) {
   let body = '';
   if (step.type === 'open_url') {
     body = `<input class="wide" data-prop="url" type="text" value="${esc(step.url || '')}" placeholder="https://business.kakao.com">
-      <p class="hint">지금 쓰는 크롬·엣지에 새 탭으로 열립니다. 로그인은 그대로 유지돼요.</p>`;
-  } else if (step.type === 'focus_window') {
-    body = `<div class="row">
-        <input class="wide" data-prop="window" list="windowOptions" value="${esc(step.window || '')}" placeholder="창 제목 일부 (예: Chrome, 카카오, 국민은행)">
-        <button class="chip" data-act="windows">🔄 창 목록</button>
+      <label class="small">어디서 열기</label>
+      <div class="row">
+        <select class="wide" data-prop="browserValue">${browserOptions(step)}</select>
+        <button class="chip" data-act="profiles" title="크롬·엣지 프로필을 다시 읽습니다">🔄 프로필 새로 고침</button>
       </div>
-      <label class="small"><input type="checkbox" data-prop="maximize" ${step.maximize !== false ? 'checked' : ''}> 최대화하기</label>`;
+      <p class="hint">${browserHint(step)}</p>`;
+  } else if (step.type === 'focus_window') {
+    const windows = S.windows || [];
+    body = `<div class="row">
+        <select class="wide" data-prop="windowPick" title="지금 열려 있는 창 전체">
+          <option value="">— 열려 있는 창에서 고르기 (${windows.length}개) —</option>
+          ${windows.map((item) => `<option value="${esc(item.title)}" ${item.title === step.window ? 'selected' : ''}>${esc(item.title)}${item.process ? ` — ${esc(item.process)}` : ''}</option>`).join('')}
+        </select>
+        <button class="chip" data-act="windows" title="창 목록을 다시 읽습니다">🔄 창 목록</button>
+      </div>
+      <input class="wide" data-prop="window" type="text" value="${esc(step.window || '')}" placeholder="창 제목 일부 (예: Chrome, 카카오, 국민은행)">
+      <label class="small"><input type="checkbox" data-prop="maximize" ${step.maximize !== false ? 'checked' : ''}> 최대화하기</label>
+      <p class="hint">${windows.length
+        ? `위 목록에는 지금 열려 있는 창 ${windows.length}개가 입력칸 글자와 상관없이 모두 나옵니다. 직접 제목 일부를 적어도 됩니다.`
+        : '아직 읽은 창 목록이 없습니다. [🔄 창 목록]을 눌러 주세요.'}</p>`;
   } else if (step.type === 'screen_click') {
     const missing = (Number(step.x) || 0) === 0 && (Number(step.y) || 0) === 0;
     body = `<div class="row">
@@ -625,6 +695,10 @@ function onStepClick(event) {
     loadWindows(true);
     return;
   }
+  if (act === 'profiles') {
+    loadProfiles(true);
+    return;
+  }
   if (act === 'pick-file') {
     pickFile(button, index);
   }
@@ -648,6 +722,32 @@ function onStepInput(event) {
   }
   if (prop === 'timeoutMin') {
     step.timeoutSec = Math.max(10, Math.round((Number(input.value) || 1) * 60));
+    return;
+  }
+  if (prop === 'windowPick') {
+    const title = String(input.value || '');
+    if (title) {
+      step.window = title;
+      renderSteps();
+    }
+    return;
+  }
+  if (prop === 'browserValue') {
+    const value = String(input.value || 'auto');
+    if (value === 'auto') {
+      step.browser = 'auto';
+      step.profile = '';
+      step.profileName = '';
+    } else {
+      const cut = value.indexOf('|');
+      step.browser = cut === -1 ? value : value.slice(0, cut);
+      step.profile = cut === -1 ? '' : value.slice(cut + 1);
+      const match = (S.profiles || []).find(
+        (item) => item.browser === step.browser && item.dir === step.profile
+      );
+      step.profileName = match ? match.label : step.profile;
+    }
+    renderSteps();
     return;
   }
   if (prop === 'x' || prop === 'y') {
@@ -717,7 +817,6 @@ async function loadWindows(showToast) {
   try {
     const res = await api('/api/windows');
     S.windows = res.windows || [];
-    fillWindowOptions();
     if (showToast) {
       toast(res.ok ? `${S.windows.length}개 창을 찾았습니다.` : (res.message || '창 목록을 읽지 못했습니다.'), res.ok ? 'ok' : 'err');
       renderSteps();
@@ -727,10 +826,21 @@ async function loadWindows(showToast) {
   }
 }
 
-function fillWindowOptions() {
-  $('#windowOptions').innerHTML = S.windows
-    .map((item) => `<option value="${esc(item.title)}">${esc(item.process || '')}</option>`)
-    .join('');
+async function loadProfiles(showToast) {
+  try {
+    const res = await api('/api/chrome-profiles');
+    S.profiles = res.ok ? (res.profiles || []) : [];
+    S.profilesMessage = res.message || '';
+    if (showToast) {
+      toast(res.ok
+        ? (S.profiles.length ? `브라우저 프로필 ${S.profiles.length}개를 찾았습니다.` : (res.message || '프로필을 찾지 못했습니다.'))
+        : (res.message || '프로필 목록을 읽지 못했습니다.'), res.ok ? 'ok' : 'err');
+      renderSteps();
+    }
+  } catch (err) {
+    S.profiles = [];
+    if (showToast) toast(err.message, 'err');
+  }
 }
 
 /* ------------------------------------------------------------ schedule */
@@ -802,7 +912,7 @@ function onScheduleDetailClick(event) {
 function newStep(type) {
   const base = { type, description: '', enabled: true };
   switch (type) {
-    case 'open_url': return { ...base, url: '' };
+    case 'open_url': return { ...base, url: '', browser: 'auto', profile: '', profileName: '' };
     case 'focus_window': return { ...base, window: '', maximize: true };
     case 'screen_click': return { ...base, x: 0, y: 0, button: 'left' };
     case 'type_text': return { ...base, text: '', secretRef: '', method: 'paste' };

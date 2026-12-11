@@ -129,6 +129,12 @@ def run_smoke(port: int = 8799, out_path: str | None = None, timeout: int = 120)
         record("pointer endpoint", status == 200 and "ok" in pointer, str(pointer.get("message") or pointer.get("x")))
         status, windows = _http(f"http://127.0.0.1:{server.port}/api/windows", server.token)
         record("windows endpoint", status == 200 and isinstance(windows.get("windows"), list))
+        status, profiles = _http(f"http://127.0.0.1:{server.port}/api/chrome-profiles", server.token)
+        record(
+            "chrome profiles endpoint",
+            status == 200 and isinstance(profiles.get("profiles"), list) and "message" in profiles,
+            str(profiles.get("message") or len(profiles.get("profiles") or [])),
+        )
 
         # 5) 내보내기·가져오기.
         status, exported = _http(f"http://127.0.0.1:{server.port}/api/state", server.token)

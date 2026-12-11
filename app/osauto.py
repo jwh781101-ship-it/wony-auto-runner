@@ -19,6 +19,7 @@ import webbrowser
 from pathlib import Path
 from typing import Any
 
+from . import chrome as chrome_profiles
 from .paths import IS_WINDOWS
 from .util import LOG
 
@@ -155,7 +156,9 @@ class Backend:
     def launch_app(self, path: str, args: str = "", cwd: str = "", wait: bool = False, wait_seconds: int = 20) -> dict[str, Any]:
         raise NotImplementedError
 
-    def open_url(self, url: str) -> dict[str, Any]:
+    def open_url(
+        self, url: str, browser: str = "auto", profile: str = "", profile_name: str = ""
+    ) -> dict[str, Any]:
         raise NotImplementedError
 
     def list_windows(self) -> list[dict[str, Any]]:
@@ -693,16 +696,23 @@ if IS_WINDOWS:  # pragma: no cover - Windows 전용
                 pass
 
         # ---------------------------------------------------------- 실행
-        def open_url(self, url: str) -> dict[str, Any]:
+        def open_url(
+            self, url: str, browser: str = "auto", profile: str = "", profile_name: str = ""
+        ) -> dict[str, Any]:
             self._require()
             target = str(url or "").strip()
             if not target.lower().startswith(("http://", "https://", "file://")):
                 raise RuntimeError("열 주소가 http/https 가 아닙니다: " + (target or "(비어 있음)"))
+            if str(browser or "auto").strip().lower() not in ("", "auto"):
+                # 고른 크롬/엣지 프로필 창에 새 탭으로 연다(로그인 계정 유지).
+                return chrome_profiles.open_url(
+                    target, str(browser).strip().lower(), profile, profile_name
+                )
             try:
                 os.startfile(target)  # type: ignore[attr-defined]
             except Exception:
                 webbrowser.open(target)
-            return {"ok": True, "message": "기본 브라우저에 새 탭으로 열었습니다."}
+            return {"ok": True, "browser": "auto", "message": "기본 브라우저에 새 탭으로 열었습니다."}
 
         def launch_app(self, path: str, args: str = "", cwd: str = "", wait: bool = False, wait_seconds: int = 20) -> dict[str, Any]:
             target = str(path or "").strip().strip('"')
@@ -756,13 +766,15 @@ else:  # pragma: no cover - 개발/테스트 환경
         def launch_app(self, path: str, args: str = "", cwd: str = "", wait: bool = False, wait_seconds: int = 20) -> dict[str, Any]:
             raise self._fail()
 
-        def open_url(self, url: str) -> dict[str, Any]:
+        def open_url(
+            self, url: str, browser: str = "auto", profile: str = "", profile_name: str = ""
+        ) -> dict[str, Any]:
             target = str(url or "").strip()
             if not target.lower().startswith(("http://", "https://", "file://")):
                 raise RuntimeError("열 주소가 http/https 가 아닙니다: " + (target or "(비어 있음)"))
             if not webbrowser.open(target):
                 raise RuntimeError("브라우저를 열지 못했습니다.")
-            return {"ok": True, "message": "기본 브라우저로 열었습니다."}
+            return {"ok": True, "browser": "auto", "message": "기본 브라우저로 열었습니다."}
 
         def focus_window(self, query: str, maximize: bool = True) -> dict[str, Any]:
             raise self._fail()
@@ -787,6 +799,11 @@ class NullBackend(Backend):
 
     def press_keys(self, keys: str) -> dict[str, Any]:
         raise RuntimeError("키보드 입력은 Windows PC 에서만 동작합니다.")
+
+    def open_url(
+        self, url: str, browser: str = "auto", profile: str = "", profile_name: str = ""
+    ) -> dict[str, Any]:
+        raise RuntimeError("주소 열기는 Windows PC 에서만 동작합니다.")
 
     def focus_window(self, query: str, maximize: bool = True) -> dict[str, Any]:
         raise RuntimeError("창 제어는 Windows PC 에서만 동작합니다.")

@@ -45,6 +45,9 @@ STEP_TYPES = (
 
 BUTTONS = ("left", "double", "right")
 
+#: `🌐 주소 열기` — 어디서 열지. auto=기본 브라우저, chrome/edge=그 브라우저의 고른 프로필.
+OPEN_BROWSERS = ("auto", "chrome", "edge")
+
 #: v2 브라우저 확장/새 창 단계 → v3 에서는 직접 조작 대기 안내로 바꾼다.
 LEGACY_BROWSER_STEPS = {"click", "fill", "press", "select", "waitFor", "scroll", "screenshot"}
 LEGACY_PAUSE_MESSAGE = (
@@ -166,6 +169,11 @@ def normalize_steps(raw: Any) -> list[dict]:
         step: dict[str, Any] = dict(common)
         if stype == "open_url":
             step["url"] = _normalize_url(item.get("url"))
+            browser = str(item.get("browser") or "auto").strip().lower()
+            step["browser"] = browser if browser in OPEN_BROWSERS else "auto"
+            profile = _clean_text(item.get("profile"), 80).strip()
+            step["profile"] = profile if step["browser"] != "auto" else ""
+            step["profileName"] = _clean_text(item.get("profileName"), 120).strip()
         elif stype == "focus_window":
             step["window"] = _clean_text(item.get("window") or item.get("title"), 200).strip()
             step["maximize"] = _to_bool(item.get("maximize"), True)

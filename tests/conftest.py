@@ -52,8 +52,8 @@ class FakeBackend:
         self.calls.append(("launch", path))
         return {"ok": True, "pid": 123, "message": "실행했습니다"}
 
-    def open_url(self, url):
-        self.calls.append(("url", url))
+    def open_url(self, url, browser="auto", profile="", profile_name=""):
+        self.calls.append(("url", url, browser, profile))
         return {"ok": True, "message": "열었습니다"}
 
     def list_windows(self):

@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from . import chrome as chrome_profiles
 from . import osauto
 from . import schedule as sched
 from .engine import Engine, engine_info
@@ -230,6 +231,21 @@ class AppServer:
                 return True
             created = self.store.add(template["task"])
             handler.send_json({"ok": True, "task": created, "template": template["id"]})
+            return True
+
+        if method == "GET" and clean == "/api/chrome-profiles":
+            try:
+                handler.send_json(chrome_profiles.list_profiles())
+            except Exception as exc:  # noqa: BLE001
+                handler.send_json(
+                    {
+                        "ok": False,
+                        "profiles": [],
+                        "sources": [],
+                        "executables": {},
+                        "message": f"브라우저 프로필을 읽지 못했습니다: {exc}",
+                    }
+                )
             return True
 
         if method == "GET" and clean == "/api/windows":

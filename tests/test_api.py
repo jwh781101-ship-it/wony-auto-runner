@@ -41,7 +41,9 @@ def test_health_needs_no_token(server):
     assert status == 200
     assert payload["ok"] is True
     assert payload["app"] == "WonyAutoRunner"
-    assert payload["version"] == "3.0.0"
+    from app.version import VERSION
+
+    assert payload["version"] == VERSION
 
 
 def test_api_requires_token(server):
@@ -108,6 +110,48 @@ def test_templates_create_task(server):
     task = created["task"]
     assert "카카오" in task["name"]
     assert task["steps"][0]["type"] == "open_url"
+
+
+def test_chrome_profiles_endpoint(server, monkeypatch):
+    from app import chrome
+
+    payload = {
+        "ok": True,
+        "profiles": [
+            {
+                "browser": "chrome",
+                "browserLabel": "Chrome",
+                "dir": "Profile 1",
+                "name": "노조 계정",
+                "email": "jwh1101@naver.com",
+                "label": "노조 계정 (jwh1101@naver.com)",
+                "value": "chrome|Profile 1",
+            }
+        ],
+        "sources": [{"browser": "chrome", "label": "Chrome", "found": True, "path": "x", "count": 1}],
+        "executables": {"chrome": "C:/Chrome/chrome.exe"},
+        "platform": "win32",
+        "message": "브라우저 프로필 1개를 찾았습니다.",
+    }
+    monkeypatch.setattr(chrome, "list_profiles", lambda *a, **k: payload)
+    status, body = call(server, "/api/chrome-profiles")
+    assert status == 200
+    assert body["profiles"][0]["value"] == "chrome|Profile 1"
+    assert body["executables"]["chrome"].endswith("chrome.exe")
+
+
+def test_chrome_profiles_endpoint_survives_errors(server, monkeypatch):
+    from app import chrome
+
+    def boom(*args, **kwargs):
+        raise OSError("Local State 잠김")
+
+    monkeypatch.setattr(chrome, "list_profiles", boom)
+    status, body = call(server, "/api/chrome-profiles")
+    assert status == 200
+    assert body["ok"] is False
+    assert body["profiles"] == []
+    assert "잠김" in body["message"]
 
 
 def test_pointer_and_windows_use_backend(server):

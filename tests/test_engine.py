@@ -197,3 +197,34 @@ def test_download_path_helpers(engine, tmp_path):
     second = engine._unique_download_path(folder, "거래내역.xlsx")  # noqa: SLF001
     assert second.name != target.name
     assert "_2" in second.stem
+
+
+def test_open_url_passes_selected_browser_and_profile(engine, store, fake_backend):
+    task = store.add(
+        {
+            "name": "프로필 크롬",
+            "steps": [
+                {
+                    "type": "open_url",
+                    "url": "https://naver.com",
+                    "browser": "chrome",
+                    "profile": "Profile 1",
+                    "profileName": "노조 계정",
+                }
+            ],
+        }
+    )
+    engine.start()
+    engine.submit_run(task["id"])
+    assert wait_done(store, task["id"]) == "success"
+    assert ("url", "https://naver.com", "chrome", "Profile 1") in fake_backend.calls
+    logs = " ".join(row["m"] for row in engine.current_logs)
+    assert "노조 계정" in logs
+
+
+def test_open_url_auto_is_the_default(engine, store, fake_backend):
+    task = store.add({"name": "기본 브라우저", "steps": [{"type": "open_url", "url": "https://a.com"}]})
+    engine.start()
+    engine.submit_run(task["id"])
+    assert wait_done(store, task["id"]) == "success"
+    assert ("url", "https://a.com", "auto", "") in fake_backend.calls

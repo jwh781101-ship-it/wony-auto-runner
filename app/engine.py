@@ -42,6 +42,11 @@ def clean_filename(name: str) -> str:
 def _step_label(step: dict) -> str:
     stype = step.get("type")
     if stype == "open_url":
+        browser = str(step.get("browser") or "auto").lower()
+        if browser not in ("auto", ""):
+            label = "Chrome" if browser == "chrome" else "Edge" if browser == "edge" else browser
+            where = step.get("profileName") or step.get("profile") or "프로필 지정 없이"
+            return f"주소 열기 ({label} — {where})"
         return "주소 열기"
     if stype == "focus_window":
         return "창 앞으로"
@@ -328,7 +333,12 @@ class Engine:
                 raise StepError("열 주소가 비어 있습니다. 단계에서 주소를 적어 주세요.")
             if not url.lower().startswith(("http://", "https://", "file://")):
                 raise StepError("주소는 http:// 또는 https:// 로 시작해야 합니다: " + url)
-            result = self.backend.open_url(url)
+            result = self.backend.open_url(
+                url,
+                str(step.get("browser") or "auto"),
+                str(step.get("profile") or ""),
+                str(step.get("profileName") or ""),
+            )
             self._progress("🌐 " + (result.get("message") or "주소를 열었습니다.") + " " + mask_text(url, 120))
             return
 

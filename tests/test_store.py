@@ -176,3 +176,47 @@ def test_v2_tasks_json_loads(tmp_path):
     assert task["name"] == "v2 은행"
     assert [s["type"] for s in task["steps"]] == ["open_url", "pause", "screen_click"]
     assert task["schedule"]["type"] == "weekly"
+
+
+def test_open_url_keeps_browser_profile_and_defaults_to_auto():
+    steps = normalize_steps(
+        [
+            {"type": "open_url", "url": "naver.com"},  # 이전 저장분 — 프로필 없음
+            {
+                "type": "open_url",
+                "url": "https://business.kakao.com",
+                "browser": "chrome",
+                "profile": "Profile 1",
+                "profileName": "노조 계정 (jwh1101@naver.com)",
+            },
+            {"type": "open_url", "url": "https://a.com", "browser": "firefox", "profile": "x"},
+            {"type": "open_url", "url": "https://b.com", "browser": "auto", "profile": "Profile 2"},
+        ]
+    )
+    assert steps[0]["browser"] == "auto" and steps[0]["profile"] == ""
+    assert steps[1]["browser"] == "chrome" and steps[1]["profile"] == "Profile 1"
+    assert steps[1]["profileName"] == "노조 계정 (jwh1101@naver.com)"
+    # 모르는 브라우저 이름은 '자동'으로 되돌리고 프로필은 지운다.
+    assert steps[2]["browser"] == "auto" and steps[2]["profile"] == ""
+    # 자동이면 프로필을 붙여 두지 않는다.
+    assert steps[3]["browser"] == "auto" and steps[3]["profile"] == ""
+
+
+def test_task_roundtrip_keeps_open_url_profile():
+    raw = {
+        "name": "프로필 작업",
+        "steps": [
+            {
+                "type": "open_url",
+                "url": "https://naver.com",
+                "browser": "edge",
+                "profile": "Default",
+                "profileName": "회사 (me@corp.com)",
+            }
+        ],
+    }
+    task = normalize_task(raw)
+    step = task["steps"][0]
+    assert step["browser"] == "edge"
+    assert step["profile"] == "Default"
+    assert step["profileName"] == "회사 (me@corp.com)"

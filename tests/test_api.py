@@ -260,3 +260,17 @@ def test_host_header_is_checked(server):
     with pytest.raises(urllib.error.HTTPError) as info:
         urllib.request.urlopen(request, timeout=5)
     assert info.value.code == 403
+
+
+def test_editor_supports_drag_reorder_and_between_insert(server):
+    """편집기 화면에 드래그 순서 변경·사이 추가 장치가 실제로 실려 있는지 확인한다."""
+    base = f"http://127.0.0.1:{server.port}"
+    with urllib.request.urlopen(f"{base}/app.js", timeout=10) as response:
+        js = response.read().decode("utf-8")
+    with urllib.request.urlopen(f"{base}/styles.css", timeout=10) as response:
+        css = response.read().decode("utf-8")
+    assert "onStepDragStart" in js and "onStepDrop" in js
+    assert "draggable=\"true\"" in js
+    assert "step-insert" in js and "insert-men" in js
+    assert "＋ 여기에 단계 추가" in js
+    assert "drop-before" in css and "insert-menu" in css

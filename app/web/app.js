@@ -210,6 +210,11 @@ function bindStatic() {
     if (!event.target.closest('.task')) {
       $$('.menu').forEach((menu) => menu.remove());
     }
+    if (!event.target.closest('.step-insert')) closeInsertMenus();
+    const insertPick = event.target.closest('[data-insert-type]');
+    if (insertPick) {
+      insertStepAt(insertPick.dataset.insertType, insertPick.dataset.at);
+    }
     const closer = event.target.closest('[data-close]');
     if (closer) closeModal(closer.dataset.close);
     const opener = event.target.closest('[data-open]');
@@ -249,6 +254,10 @@ function bindStatic() {
   $('#stepList').addEventListener('click', onStepClick);
   $('#stepList').addEventListener('input', onStepInput);
   $('#stepList').addEventListener('change', onStepInput);
+  $('#stepList').addEventListener('dragstart', onStepDragStart);
+  $('#stepList').addEventListener('dragover', onStepDragOver);
+  $('#stepList').addEventListener('drop', onStepDrop);
+  $('#stepList').addEventListener('dragend', onStepDragEnd);
   $('#scheduleTypes').addEventListener('click', onScheduleType);
   $('#scheduleDetail').addEventListener('input', onScheduleDetail);
   $('#scheduleDetail').addEventListener('click', onScheduleDetailClick);
@@ -524,11 +533,150 @@ function openEditor(task) {
   setTimeout(() => $('#fName').focus(), 80);
 }
 
+/*: 단계 사이에 끼울 수 있는 블록 — 순서대로 보여 준다. */
+const INSERT_TYPES = [
+  ['open_url', '🌐', '주소 열기'],
+  ['focus_window', '🪟', '창 앞으로'],
+  ['screen_click', '🖱️', '화면 클릭'],
+  ['type_text', '⌨️', '글자 입력'],
+  ['key_press', '⏎', '키 입력'],
+  ['wait', '⏳', '기다리기'],
+  ['pause', '⏸', '직접 조작 기다리기'],
+  ['launch_app', '🖥', '프로그램 실행'],
+];
+
 function renderSteps() {
   const steps = S.editor?.steps || [];
   const list = $('#stepList');
   $('#emptySteps').classList.toggle('hidden', steps.length > 0);
-  list.innerHTML = steps.map((step, index) => stepCard(step, index)).join('');
+  if (!steps.length) {
+    list.innerHTML = '';
+    return;
+  }
+  const parts = [insertRow(0)];
+  steps.forEach((step, index) => {
+    parts.push(stepCard(step, index));
+    parts.push(insertRow(index + 1));
+  });
+  list.innerHTML = parts.join('');
+}
+
+function insertRow(index) {
+  const total = S.editor?.steps.length || 0;
+  let label = '＋ 여기에 단계 추가';
+  if (total === 0 || index === 0) label = '＋ 맨 위에 단계 추가';
+  else if (index >= total) label = '＋ 맨 끝에 단계 추가';
+  return `<div class="step-insert" data-insert="${index}">
+    <button class="insert-btn" data-act="insert-open" data-at="${index}" title="이 자리에 새 단계를 넣습니다">${label}</button>
+  </div>`;
+}
+
+function closeInsertMenus() {
+  $$('.insert-menu').forEach((menu) => menu.remove());
+  $$('.step-insert.open').forEach((row) => row.classList.remove('open'));
+}
+
+function openInsertMenu(button) {
+  const row = button.closest('.step-insert');
+  if (!row) return;
+  const at = Number(button.dataset.at) || 0;
+  const alreadyOpen = row.classList.contains('open');
+  closeInsertMenus();
+  if (alreadyOpen) return;
+  row.classList.add('open');
+  const menu = document.createElement('div');
+  menu.className = 'insert-menu';
+  menu.innerHTML = INSERT_TYPES
+    .map(([type, icon, label]) => `<button data-insert-type="${type}" data-at="${at}"><span>${icon}</span>${label}</button>`)
+    .join('');
+  row.appendChild(menu);
+  const item = menu.querySelector('button');
+  if (item) item.focus();
+}
+
+function insertStepAt(type, at) {
+  if (!S.editor) return;
+  const index = Math.max(0, Math.min(S.editor.steps.length, Number(at) || 0));
+  S.editor.steps.splice(index, 0, newStep(type));
+  closeInsertMenus();
+  renderSteps();
+  const card = $(`.step[data-i="${index}"]`);
+  if (card) {
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    card.classList.add('flash');
+    setTimeout(() => card.classList.remove('flash'), 900);
+  }
+}
+
+/* ------------------------------------------------------------ 드래그 순서 변경 */
+let dragIndex = null;
+let dropIndex = null;
+
+function resetDragState() {
+  dragIndex = null;
+  dropIndex = null;
+  $$('.step').forEach((card) => card.classList.remove('dragging', 'drop-before', 'drop-after'));
+}
+
+function insertPointFor(clientY) {
+  const cards = $$('.step', $('#stepList'));
+  for (let i = 0; i < cards.length; i += 1) {
+    const rect = cards[i].getBoundingClientRect();
+    if (clientY < rect.top + rect.height / 2) return i;
+  }
+  return cards.length;
+}
+
+function onStepDragStart(event) {
+  const card = event.target.closest('.step');
+  if (!card) return;
+  // 입력칸·버튼 위에서 시작한 드래그(글자 선택, 클릭)는 순서 변경으로 보지 않는다.
+  if (event.target.closest('input, select, textarea, button, a, label')) {
+    event.preventDefault();
+    return;
+  }
+  dragIndex = Number(card.dataset.i);
+  dropIndex = null;
+  closeInsertMenus();
+  card.classList.add('dragging');
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move';
+    try { event.dataTransfer.setData('text/plain', String(dragIndex)); } catch (_e) { /* 일부 브라우저 */ }
+  }
+}
+
+function onStepDragOver(event) {
+  if (dragIndex === null) return;
+  const list = $('#stepList');
+  if (!list || !list.querySelector('.step')) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+  const at = insertPointFor(event.clientY);
+  if (at === dropIndex) return;
+  dropIndex = at;
+  const cards = $$('.step', list);
+  cards.forEach((card) => card.classList.remove('drop-before', 'drop-after'));
+  if (!cards.length) return;
+  if (at < cards.length) cards[at].classList.add('drop-before');
+  else cards[cards.length - 1].classList.add('drop-after');
+}
+
+function onStepDrop(event) {
+  if (dragIndex === null) return;
+  event.preventDefault();
+  const from = dragIndex;
+  const at = dropIndex === null ? insertPointFor(event.clientY) : dropIndex;
+  resetDragState();
+  if (!S.editor || at === from || at === from + 1) return;
+  const [item] = S.editor.steps.splice(from, 1);
+  const target = at > from ? at - 1 : at;
+  S.editor.steps.splice(target, 0, item);
+  renderSteps();
+  toast(`순서를 바꿨습니다 (${from + 1}번 → ${target + 1}번)`, 'ok');
+}
+
+function onStepDragEnd() {
+  resetDragState();
 }
 
 function stepCard(step, index) {
@@ -617,7 +765,8 @@ function stepCard(step, index) {
       <input class="wide" data-prop="filename" type="text" value="${esc(step.filename || '')}" placeholder="저장할 파일 이름 (비우면 자동)">`;
   }
   return `<div class="step ${step.enabled === false ? 'off' : ''}" data-i="${index}">
-    <div class="step-head">
+    <div class="step-head" draggable="true" title="왼쪽 ⠿ 를 잡고 끌어서 순서를 바꿀 수 있어요">
+      <span class="drag-handle" aria-hidden="true">⠿</span>
       <span class="step-num">${index + 1}</span>
       <span class="step-icon">${meta.icon}</span>
       <b>${meta.label}</b>
@@ -637,6 +786,11 @@ function stepCard(step, index) {
 function onStepClick(event) {
   const button = event.target.closest('[data-act]');
   if (!button) return;
+  // 단계 사이에 넣기 버튼은 카드 밖(삽입 줄)에 있다.
+  if (button.dataset.act === 'insert-open') {
+    openInsertMenu(button);
+    return;
+  }
   const card = button.closest('.step');
   if (!card) return;
   const index = Number(card.dataset.i);
@@ -813,14 +967,22 @@ async function pickFile(button, index) {
   }
 }
 
+function rerenderStepsIfIdle() {
+  const list = $('#stepList');
+  if (!S.editor || !list) return;
+  const active = document.activeElement;
+  if (active && list.contains(active)) return; // 입력 중이면 그대로 둔다
+  renderSteps();
+}
+
 async function loadWindows(showToast) {
   try {
     const res = await api('/api/windows');
     S.windows = res.windows || [];
     if (showToast) {
       toast(res.ok ? `${S.windows.length}개 창을 찾았습니다.` : (res.message || '창 목록을 읽지 못했습니다.'), res.ok ? 'ok' : 'err');
-      renderSteps();
     }
+    rerenderStepsIfIdle();
   } catch (err) {
     if (showToast) toast(err.message, 'err');
   }
@@ -835,8 +997,8 @@ async function loadProfiles(showToast) {
       toast(res.ok
         ? (S.profiles.length ? `브라우저 프로필 ${S.profiles.length}개를 찾았습니다.` : (res.message || '프로필을 찾지 못했습니다.'))
         : (res.message || '프로필 목록을 읽지 못했습니다.'), res.ok ? 'ok' : 'err');
-      renderSteps();
     }
+    rerenderStepsIfIdle();
   } catch (err) {
     S.profiles = [];
     if (showToast) toast(err.message, 'err');
@@ -945,13 +1107,14 @@ async function saveTask() {
     timeoutSeconds: Math.max(60, Math.round((Number($('#fTimeout').value) || 10) * 60)),
     enabled: S.editor.enabled !== false,
   };
+  const editing = Boolean(S.editingId);
   try {
-    const res = S.editingId
+    const res = editing
       ? await api(`/api/tasks/${S.editingId}`, { method: 'PUT', body: payload })
       : await api('/api/tasks', { method: 'POST', body: payload });
     if (!res.ok) { toast(res.message || '저장하지 못했습니다.', 'err'); return; }
     closeModal('editorModal');
-    toast(S.editingId ? '작업을 저장했습니다.' : '새 작업을 만들었습니다.', 'ok');
+    toast(editing ? '작업을 저장했습니다.' : '새 작업을 만들었습니다.', 'ok');
     await refresh(true);
   } catch (err) { toast(err.message, 'err'); }
 }

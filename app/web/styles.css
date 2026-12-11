@@ -360,11 +360,45 @@ main { max-width: 1120px; margin: 0 auto; padding: 28px clamp(16px, 4vw, 36px) 6
 .block-head .hint { font-weight: 500; }
 .divider { height: 1px; background: var(--line); margin: 22px 0; }
 
-.step-list { display: flex; flex-direction: column; gap: 10px; }
+.step-list { display: flex; flex-direction: column; gap: 0; }
 .step {
   border: 1px solid var(--line-strong); border-radius: 14px; background: #fcfdff;
-  overflow: hidden;
+  overflow: hidden; position: relative;
 }
+.step img { -webkit-user-drag: none; user-select: none; }
+.step-head { cursor: grab; user-select: none; }
+.step-head:active { cursor: grabbing; }
+.drag-handle { color: #b3bdd2; font-size: 14px; line-height: 1; padding: 0 2px 0 0; cursor: grab; }
+.step-head:hover .drag-handle { color: var(--primary); }
+.step.dragging { opacity: .45; border-style: dashed; }
+.step.drop-before::before, .step.drop-after::after {
+  content: ''; position: absolute; left: 0; right: 0; height: 3px; background: var(--primary); z-index: 2;
+  box-shadow: 0 0 0 2px rgba(59, 91, 253, .18);
+}
+.step.drop-before::before { top: 0; }
+.step.drop-after::after { bottom: 0; }
+.step.flash { animation: stepFlash .9s ease; }
+@keyframes stepFlash { 0% { background: #fef7c3; } 100% { background: #fcfdff; } }
+
+.step-insert { position: relative; display: flex; justify-content: center; padding: 1px 0; }
+.insert-btn {
+  border: 1px dashed transparent; background: none; color: #8b96ad; font-size: 11.5px; font-weight: 700;
+  padding: 2px 10px; border-radius: 999px; opacity: .7; transition: opacity .12s, color .12s, background .12s;
+}
+.step-insert:hover .insert-btn, .step-insert.open .insert-btn { opacity: 1; color: var(--primary-deep); background: var(--primary-soft); border-color: #c9d4ff; }
+.insert-btn:hover { border-style: solid; }
+.insert-menu {
+  position: absolute; left: 50%; transform: translateX(-50%); top: 24px; z-index: 30;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 4px; width: 330px; padding: 6px;
+  background: #fff; border: 1px solid var(--line-strong); border-radius: 13px;
+  box-shadow: 0 16px 34px rgba(18, 28, 60, .18);
+}
+.insert-menu button {
+  display: flex; align-items: center; gap: 7px; border: none; background: none; text-align: left;
+  font-size: 13px; font-weight: 700; padding: 8px 10px; border-radius: 8px; color: var(--ink);
+}
+.insert-menu button:hover, .insert-menu button:focus { background: var(--primary-soft); color: var(--primary-deep); outline: none; }
+.insert-menu button span { font-size: 15px; }
 .step.off { opacity: .55; }
 .step-head { display: flex; align-items: center; gap: 9px; padding: 10px 12px; background: #f7f9ff; border-bottom: 1px solid var(--line); }
 .step-num {

@@ -1,122 +1,119 @@
-"""원클릭 템플릿 — 좌표·비밀번호·계좌·북마크는 사용자가 채우는 빈칸으로 둔다.
+"""원클릭 예시 — 좌표만 [🎯 위치 찍기]로 채우면 바로 쓸 수 있는 작업.
 
-template = {id, name, description, task: {...}}
-task 는 store.normalize_task 가 받는 모양 그대로다.
+각 단계의 `description` 은 대시보드에 그대로 보이는 아주 쉬운 한국어다.
 """
 
 from __future__ import annotations
 
-KB_TEMPLATE: dict = {
-    "id": "kb-bank-excel",
-    "name": "KB국민은행 — 인증서 로그인 → 거래내역 조회 → 엑셀 저장",
-    "description": "로그인은 직접, 그다음 조회·엑셀 저장을 지금 쓰는 크롬/엣지 탭에서 이어서 실행합니다.",
+import copy
+
+KAKAO_TEMPLATE: dict = {
+    "id": "kakao-bookmark-example",
+    "name": "카카오 북마크 클릭 예시",
+    "description": "지금 쓰는 크롬에 카카오를 열고, 북마크를 클릭한 뒤 잠시 기다립니다.",
     "task": {
-        "name": "KB 거래내역 조회·엑셀",
-        "note": "① 공동인증서 로그인은 직접 ② 북마크 이름·계좌 좌표·조회 단계는 내 환경에 맞게 채우세요.",
-        "startUrl": "https://obank.kbstar.com",
-        "mode": "steps",
-        "windowMode": "visible",
-        "timeoutSeconds": 1200,
-        "settleSeconds": 5,
-        "waitForLogin": False,
+        "name": "카카오 상담 백업 (예시)",
+        "note": "3번째 단계의 [🎯 위치 찍기]만 누르면 바로 쓸 수 있습니다.",
+        "timeoutSeconds": 900,
         "schedule": {"type": "manual", "time": "09:00"},
         "steps": [
             {
                 "type": "open_url",
-                "url": "https://obank.kbstar.com",
-                "mode": "current",
-                "description": "KB국민은행 열기 (지금 쓰는 브라우저)",
+                "url": "https://business.kakao.com",
+                "description": "카카오 비즈니스 열기 — 이미 로그인한 크롬에 새 탭으로 열립니다",
+            },
+            {"type": "wait", "ms": 3000, "description": "화면이 뜰 때까지 3초 기다리기"},
+            {
+                "type": "pause",
+                "message": "카카오 탭으로 이동해 로그인하세요. 끝나면 이 창의 [확인]을 누르세요.",
+                "timeoutSec": 600,
+                "description": "카카오 탭에서 로그인한 뒤 [확인]",
             },
             {
-                "type": "wait_for_login",
-                "timeoutMs": 600000,
-                "description": "공동인증서 로그인 — 직접 인증하면 자동으로 이어집니다",
-            },
-            {"type": "wait", "ms": 2500, "description": "화면 준비 대기"},
-            {
-                "type": "browser_bookmark",
-                "title": "",
-                "waitDoneMs": 0,
-                "enabled": False,
-                "description": "거래내역 조회 북마크 실행 — 북마크 이름을 채우세요",
+                "type": "focus_window",
+                "window": "Chrome",
+                "maximize": True,
+                "description": "크롬 창을 맨 앞으로 가져오기",
             },
             {
                 "type": "screen_click",
                 "x": 0,
                 "y": 0,
                 "button": "left",
-                "enabled": False,
-                "description": "계좌 선택 위치 — 🖱️ 마우스 위치 찍기로 좌표를 채우세요",
+                "description": "북마크의 '카카오 상담 백업'을 클릭할 자리 — 여기서 [🎯 위치 찍기]만 누르세요",
             },
-            {
-                "type": "type_text",
-                "text": "",
-                "secretRef": "kb_account_pw",
-                "enabled": False,
-                "description": "계좌 비밀번호 — 설정 → 비밀번호 보관함에 등록한 이름(kb_account_pw)",
-            },
-            {
-                "type": "key_press",
-                "keys": "Enter",
-                "enabled": False,
-                "description": "비밀번호 입력 후 Enter",
-            },
-            {
-                "type": "browser_steps",
-                "steps": [],
-                "startUrl": "https://obank.kbstar.com",
-                "keepCurrentPage": True,
-                "waitForLogin": False,
-                "description": "조회·엑셀 저장 단계 — [🎬 녹화하기]로 기록해 채우세요",
-            },
-            {"type": "wait", "ms": 6000, "description": "엑셀 다운로드 대기"},
+            {"type": "wait", "ms": 10000, "description": "백업이 끝날 때까지 10초 기다리기"},
         ],
     },
 }
 
-KAKAO_TEMPLATE: dict = {
-    "id": "kakao-bookmark",
-    "name": "카카오 상담 백업 — 북마크(북마클릿) 실행",
-    "description": "지금 로그인된 카카오 상담 탭에서 북마크 이름으로 북마클릿을 실행하고 완료를 기다립니다.",
+BANK_TEMPLATE: dict = {
+    "id": "bank-example",
+    "name": "은행 조회 클릭 예시",
+    "description": "은행 사이트를 열고, 인증서 로그인은 직접 한 뒤, 조회·저장 버튼을 눌러 줍니다.",
     "task": {
-        "name": "카카오 상담 자동백업",
-        "note": "북마크 이름을 내 브라우저에 저장된 이름으로 바꾸세요.",
-        "startUrl": "https://business.kakao.com",
-        "mode": "steps",
-        "windowMode": "visible",
-        "timeoutSeconds": 1800,
-        "settleSeconds": 5,
+        "name": "KB 거래내역 조회 (예시)",
+        "note": "클릭 단계마다 [🎯 위치 찍기]만 눌러 주세요. 인증서 비밀번호는 직접 입력합니다.",
+        "timeoutSeconds": 1200,
         "schedule": {"type": "manual", "time": "09:00"},
         "steps": [
             {
                 "type": "open_url",
-                "url": "https://business.kakao.com",
-                "mode": "current",
-                "description": "카카오 비즈니스 열기 (로그인 유지 탭 재사용)",
+                "url": "https://obank.kbstar.com",
+                "description": "KB국민은행 열기 — 지금 쓰는 브라우저에 새 탭으로 열립니다",
             },
-            {"type": "wait", "ms": 2000, "description": "화면 준비 대기"},
+            {"type": "wait", "ms": 2500, "description": "화면이 뜰 때까지 2.5초 기다리기"},
             {
-                "type": "browser_bookmark",
-                "title": "",
-                "waitDoneMs": 600000,
-                "description": "북마크 실행 — 북마크 이름을 채우세요 (예: 카카오 상담 백업)",
+                "type": "pause",
+                "message": "은행 탭으로 이동해 공동인증서 로그인을 하세요. 끝나면 이 창의 [확인]을 누르세요.",
+                "timeoutSec": 900,
+                "description": "은행 탭에서 로그인한 뒤 [확인]",
             },
+            {
+                "type": "focus_window",
+                "window": "Chrome",
+                "maximize": True,
+                "description": "크롬 창을 맨 앞으로 가져오기",
+            },
+            {
+                "type": "screen_click",
+                "x": 0,
+                "y": 0,
+                "button": "left",
+                "description": "계좌조회 메뉴를 클릭할 자리 — 여기서 [🎯 위치 찍기]만 누르세요",
+            },
+            {"type": "wait", "ms": 2500, "description": "조회 화면이 뜰 때까지 2.5초 기다리기"},
+            {
+                "type": "screen_click",
+                "x": 0,
+                "y": 0,
+                "button": "left",
+                "description": "엑셀 저장 버튼을 클릭할 자리 — 여기서 [🎯 위치 찍기]만 누르세요",
+            },
+            {"type": "wait", "ms": 5000, "description": "파일이 저장될 때까지 5초 기다리기"},
         ],
     },
 }
 
-TEMPLATES: list[dict] = [KB_TEMPLATE, KAKAO_TEMPLATE]
+
+def _template_list() -> list[dict]:
+    return [KAKAO_TEMPLATE, BANK_TEMPLATE]
 
 
 def get_template(template_id: str) -> dict | None:
-    for item in TEMPLATES:
+    for item in _template_list():
         if item["id"] == template_id:
-            return item
+            return copy.deepcopy(item)
     return None
 
 
 def list_templates() -> list[dict]:
     return [
-        {"id": item["id"], "name": item["name"], "description": item["description"], "steps": len(item["task"].get("steps") or [])}
-        for item in TEMPLATES
+        {
+            "id": item["id"],
+            "name": item["name"],
+            "description": item["description"],
+            "steps": len(item["task"].get("steps") or []),
+        }
+        for item in _template_list()
     ]

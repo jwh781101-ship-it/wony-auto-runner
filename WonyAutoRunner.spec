@@ -1,7 +1,9 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller 빌드 정의 (onefile / noconsole)."""
+"""PyInstaller 빌드 정의 (onefile / noconsole).
 
-from PyInstaller.utils.hooks import collect_all, collect_submodules
+v3 는 브라우저 확장·Playwright 가 전혀 없다. 표준 라이브러리 + Pillow + pystray 만
+묶어서 WonyAutoRunner.exe 하나로 만든다.
+"""
 
 datas = [
     ("app/web", "app/web"),
@@ -10,18 +12,16 @@ datas = [
 binaries = []
 hiddenimports = [
     "pystray._win32",
+    "pystray._base",
+    "pystray._util",
+    "pystray._util.win32",
+    "six",
+    "six.moves",
     "PIL.Image",
     "PIL.ImageDraw",
     "PIL.ImageFont",
-    "pyee",
-    "greenlet",
+    "PIL.ImageGrab",
 ]
-
-pw_datas, pw_binaries, pw_hidden = collect_all("playwright")
-datas += pw_datas
-binaries += pw_binaries
-hiddenimports += pw_hidden
-hiddenimports += collect_submodules("pystray")
 
 a = Analysis(
     ["main.py"],
@@ -32,7 +32,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["tkinter", "test", "unittest", "pydoc_data"],
+    excludes=["tkinter", "test", "unittest", "pydoc_data", "playwright", "pyee", "greenlet"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

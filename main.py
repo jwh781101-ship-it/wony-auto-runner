@@ -17,7 +17,7 @@ import urllib.request
 import webbrowser
 
 from app.engine import Engine
-from app.paths import data_dir, IS_WINDOWS
+from app.paths import IS_WINDOWS, data_dir
 from app.server import AppServer
 from app.store import Store
 from app.util import LOG, atomic_write_json, iso, read_json, setup_logging
@@ -154,17 +154,11 @@ def main(argv: list[str] | None = None) -> int:
             pass
 
     tray_ok = False
-    if IS_WINDOWS and not args.no_tray:
+    if IS_WINDOWS and not args.no_tray and store.settings.get("minimizeToTray", True):
         from app.tray import run_tray
 
-        def _quit():
-            shutdown()
-
-        holder["icon"] = None
         try:
-            import pystray  # noqa: F401
-
-            tray_ok = run_tray(engine, server.url, _quit, holder)
+            tray_ok = run_tray(engine, server.url, shutdown, holder)
         except Exception as exc:  # noqa: BLE001
             LOG.warning("tray start failed: %s", exc)
             tray_ok = False

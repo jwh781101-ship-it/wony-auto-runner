@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 import os
-import socket
 import secrets
+import socket
 import subprocess
 import sys
 import threading
@@ -15,21 +15,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from . import schedule as sched
-from .engine import Engine
 from . import osauto
-from .paths import IS_WINDOWS, data_dir, logs_dir, profile_dir, resource
+from . import schedule as sched
+from .engine import Engine, engine_info
+from .paths import IS_WINDOWS, data_dir, default_download_root, logs_dir, resource, thumbs_dir
 from .store import Store, parse_import_bytes
 from .templates import get_template, list_templates
 from .util import LOG, iso, now
-from .version import VERSION, APP_NAME
+from .version import APP_NAME, VERSION
 
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/styles.css": ("styles.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
-    "/recorder.js": ("recorder.js", "application/javascript; charset=utf-8"),
 }
 
 MAX_BODY = 8 * 1024 * 1024
@@ -72,6 +71,35 @@ def open_path(path: str | Path) -> bool:
     except Exception:  # noqa: BLE001
         LOG.warning("open folder failed: %s", target)
         return False
+
+
+def pick_file_windows() -> tuple[bool, str]:
+    """Windows 파일 선택 창을 띄워 경로를 받는다(프로그램 실행 단계용)."""
+    if not IS_WINDOWS:
+        return False, "파일 찾아보기는 Windows PC 에서만 동작합니다."
+    script = (
+        "Add-Type -AssemblyName System.Windows.Forms;"
+        "$d = New-Object System.Windows.Forms.OpenFileDialog;"
+        "$d.Title = 'WonyAutoRunner - 실행할 프로그램 선택';"
+        "$d.Filter = '프로그램 (*.exe)|*.exe|바로가기 (*.lnk)|*.lnk|모든 파일 (*.*)|*.*';"
+        "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.FileName) }"
+    )
+    try:
+        completed = subprocess.run(
+            ["powershell", "-NoProfile", "-STA", "-Command", script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=180,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except Exception as exc:  # noqa: BLE001
+        return False, f"파일 창을 열지 못했습니다: {exc}"
+    path = (completed.stdout or "").strip().splitlines()[-1] if (completed.stdout or "").strip() else ""
+    if not path:
+        return False, "선택이 취소되었습니다."
+    return True, path
 
 
 class AppServer:
@@ -121,12 +149,8 @@ class AppServer:
                     "nextRunText": friendly_dt(upcoming),
                     "scheduleText": sched.describe(task.get("schedule")),
                     "running": running,
-                    "downloadPath": str(self.engine.download_dir_for(task, create=False)),
                 }
             )
-        record = dict(self.engine.record_state)
-        if record.get("status") != "done":
-            record.pop("steps", None)
         return {
             "ok": True,
             "app": APP_NAME,
@@ -134,42 +158,26 @@ class AppServer:
             "port": self.port,
             "hostname": socket.gethostname(),
             "platform": sys.platform,
+            "windowsPc": IS_WINDOWS,
             "dataDir": str(data_dir()),
-            "profileDir": str(profile_dir()),
             "startedAt": self.started_at,
             "serverTime": iso(),
             "settings": self.store.settings,
-            "browser": self.engine.browser_info,
-            "bridge": self.engine.bridge_status(),
             "secrets": self.engine.secrets.list(),
             "templates": list_templates(),
-            "platform": sys.platform,
-            "engine": {
-                "busy": self.engine.busy_reason(),
-                "current": self.engine.current,
-                "currentLogs": self.engine.current_logs[-25:],
-                "login": self.engine.login_state,
-                "record": record,
-            },
+            "engine": engine_info(self.engine),
             "tasks": tasks,
             "runs": self.store.recent_runs(40),
         }
 
     # ------------------------------------------------------------------ routes
     def handle_api(self, handler, method: str, path: str, query: dict, body: bytes) -> bool:
-        """True를 돌려주면 이미 응답을 보냈다는 뜻."""
         clean = path.rstrip("/") or "/"
         parts = [unquote(p) for p in clean.split("/") if p]
 
         if clean == "/api/health":
             handler.send_json(
-                {
-                    "ok": True,
-                    "app": APP_NAME,
-                    "version": VERSION,
-                    "port": self.port,
-                    "time": iso(),
-                }
+                {"ok": True, "app": APP_NAME, "version": VERSION, "port": self.port, "time": iso()}
             )
             return True
 
@@ -195,23 +203,20 @@ class AppServer:
         if method == "POST" and clean == "/api/settings":
             patch = self._json_body(body)
             if "autostart" in patch:
-                from .autostart import set_enabled
+                before = bool(self.store.settings.get("autostart"))
+                wanted = bool(patch["autostart"])
+                if wanted != before:
+                    from .autostart import set_enabled
 
-                ok, message = set_enabled(bool(patch["autostart"]))
-                patch["autostart"] = bool(patch["autostart"]) and ok
-                if not ok:
-                    handler.send_json({"ok": False, "message": message, "settings": self.store.settings}, 400)
-                    return True
-            before = self.store.settings
+                    ok, message = set_enabled(wanted)
+                    if not ok:
+                        handler.send_json(
+                            {"ok": False, "message": message, "settings": self.store.settings}, 400
+                        )
+                        return True
+                patch["autostart"] = wanted
             settings = self.store.update_settings(patch)
-            bridge_changed = (
-                bool(before.get("bridgeEnabled")) != bool(settings.get("bridgeEnabled"))
-                or int(before.get("bridgePort") or 0) != int(settings.get("bridgePort") or 0)
-            )
-            if bridge_changed:
-                self.engine.restart_bridge()
-            bridge = self.engine.bridge_status()
-            handler.send_json({"ok": True, "settings": settings, "bridge": bridge})
+            handler.send_json({"ok": True, "settings": settings})
             return True
 
         if method == "GET" and clean == "/api/templates":
@@ -221,43 +226,27 @@ class AppServer:
         if method == "POST" and len(parts) == 3 and parts[0] == "api" and parts[1] == "templates":
             template = get_template(parts[2])
             if not template:
-                handler.send_json({"ok": False, "message": "템플릿을 찾을 수 없습니다."}, 404)
+                handler.send_json({"ok": False, "message": "예시를 찾을 수 없습니다."}, 404)
                 return True
-            created = self.store.add(dict(template["task"]))
+            created = self.store.add(template["task"])
             handler.send_json({"ok": True, "task": created, "template": template["id"]})
             return True
 
-        if method == "GET" and clean == "/api/bridge/status":
-            handler.send_json({"ok": True, "bridge": self.engine.bridge_status()})
-            return True
-
-        if method == "POST" and clean == "/api/bridge/test":
-            status = self.engine.bridge_status()
-            if not status.get("extensionConnected"):
-                handler.send_json(
-                    {
-                        "ok": False,
-                        "bridge": status,
-                        "message": "브라우저 확장이 연결되어 있지 않습니다. 크롬/엣지에서 WonyAutoExtension 을 켜고 옵션의 PC 프로그램 연결 포트를 확인해 주세요.",
-                    },
-                    409,
-                )
-                return True
-            result = self.engine.bridge.send("ping", {}, timeout=8)
-            ok = result.get("status") == "success"
-            handler.send_json(
-                {
-                    "ok": ok,
-                    "bridge": self.engine.bridge_status(),
-                    "result": result,
-                    "message": result.get("message") if ok else (result.get("message") or "확장 응답이 없습니다"),
-                },
-                200 if ok else 409,
-            )
+        if method == "GET" and clean == "/api/windows":
+            try:
+                windows = self.engine.backend.list_windows()
+                handler.send_json({"ok": True, "windows": windows})
+            except Exception as exc:  # noqa: BLE001
+                handler.send_json({"ok": False, "windows": [], "message": str(exc)})
             return True
 
         if method == "GET" and clean == "/api/pointer":
-            handler.send_json(osauto.pointer_position())
+            position = self.engine.backend.pointer_position()
+            if query.get("thumb") and position.get("ok"):
+                position["thumb"] = self.engine.backend.capture_thumb(
+                    int(position["x"]), int(position["y"])
+                )
+            handler.send_json(position)
             return True
 
         if method == "GET" and clean == "/api/secrets":
@@ -281,45 +270,35 @@ class AppServer:
 
         if method == "POST" and clean == "/api/tasks":
             data = self._json_body(body)
-            data["startUrl"] = normalize_url(data.get("startUrl") or "")
+            if data.get("startUrl"):
+                data["startUrl"] = normalize_url(data.get("startUrl") or "")
             task = self.store.add(data)
             handler.send_json({"ok": True, "task": task})
             return True
 
-        if method == "POST" and clean == "/api/record/start":
+        if method == "POST" and clean == "/api/copy-template":
             data = self._json_body(body)
-            ok, message = self.engine.start_recording(normalize_url(data.get("url") or ""), data.get("name") or "")
-            handler.send_json({"ok": ok, "message": message, "record": self.engine.record_state}, 200 if ok else 409)
-            return True
-
-        if method == "GET" and clean == "/api/record/status":
-            handler.send_json({"ok": True, "record": self.engine.record_state})
-            return True
-
-        if method == "POST" and clean == "/api/record/cancel":
-            self.engine.cancel_recording()
-            handler.send_json({"ok": True})
-            return True
-
-        if method == "POST" and clean == "/api/login/open":
-            data = self._json_body(body)
-            ok, message = self.engine.open_login(normalize_url(data.get("url") or ""))
-            handler.send_json({"ok": ok, "message": message, "login": self.engine.login_state}, 200 if ok else 409)
-            return True
-
-        if method == "POST" and clean == "/api/login/close":
-            self.engine.close_login()
-            handler.send_json({"ok": True})
-            return True
-
-        if method == "POST" and clean == "/api/login/continue":
-            self.engine.login_wait_skip.set()
-            handler.send_json({"ok": True, "message": "로그인 대기를 건너뛰고 다음 단계로 진행합니다."})
+            task = self.store.add(data.get("task") or {})
+            handler.send_json({"ok": True, "task": task})
             return True
 
         if method == "POST" and clean == "/api/stop":
             stopped = self.engine.stop_current()
-            handler.send_json({"ok": stopped, "message": "중지 요청을 보냈습니다." if stopped else "실행 중인 작업이 없습니다."})
+            handler.send_json(
+                {"ok": stopped, "message": "중지 요청을 보냈습니다." if stopped else "실행 중인 작업이 없습니다."}
+            )
+            return True
+
+        if method == "POST" and clean == "/api/pause/continue":
+            ok = self.engine.continue_pause()
+            handler.send_json(
+                {"ok": ok, "message": "계속 진행합니다." if ok else "지금은 멈춰 있지 않습니다."}
+            )
+            return True
+
+        if method == "POST" and clean == "/api/pick-file":
+            ok, value = pick_file_windows()
+            handler.send_json({"ok": ok, "path": value if ok else "", "message": "" if ok else value})
             return True
 
         if method == "POST" and clean == "/api/open-folder":
@@ -333,11 +312,9 @@ class AppServer:
                 target = str(data_dir())
             elif data.get("which") == "logs":
                 target = str(logs_dir())
-            elif data.get("which") == "profile":
-                target = str(profile_dir())
+            elif data.get("which") == "thumbs":
+                target = str(thumbs_dir())
             elif data.get("which") == "downloads":
-                from .paths import default_download_root
-
                 target = str(default_download_root())
             ok = open_path(target) if target else False
             handler.send_json({"ok": ok, "path": target, "message": "" if ok else "폴더를 열지 못했습니다."})
@@ -401,6 +378,12 @@ class AppServer:
             handler.send_json({"ok": True, "task": created})
             return True
 
+        if method == "POST" and rest == ["move"]:
+            data = self._json_body(body)
+            self.store.reorder(task_id, int(data.get("delta") or 0))
+            handler.send_json({"ok": True, "tasks": self.store.tasks()})
+            return True
+
         if method == "GET" and rest == ["runs"]:
             rows = [r for r in self.store.recent_runs(300) if r.get("taskId") == task_id][:60]
             handler.send_json({"ok": True, "runs": rows})
@@ -443,11 +426,10 @@ def make_handler(server: AppServer):
         server_version = f"{APP_NAME}/{VERSION}"
         protocol_version = "HTTP/1.1"
 
-        # ---------------------------------------------------------- helpers
         def log_message(self, fmt, *args):  # noqa: A003 - http.server signature
             LOG.debug("http %s - %s", self.address_string(), fmt % args)
 
-        def _cors_safe_ok(self) -> bool:
+        def _host_ok(self) -> bool:
             host = (self.headers.get("Host") or "").lower()
             allowed = {f"127.0.0.1:{server.port}", f"localhost:{server.port}", f"[::1]:{server.port}"}
             return host in allowed
@@ -487,7 +469,7 @@ def make_handler(server: AppServer):
             return self.rfile.read(length)
 
         def _dispatch(self, method: str) -> None:
-            if not self._cors_safe_ok():
+            if not self._host_ok():
                 self.send_json({"ok": False, "message": "허용되지 않은 접근입니다."}, 403)
                 return
             parsed = urlsplit(self.path)
@@ -497,12 +479,14 @@ def make_handler(server: AppServer):
                 for chunk in parsed.query.split("&"):
                     if "=" in chunk:
                         key, value = chunk.split("=", 1)
-                        query[key] = value
+                        query[unquote(key)] = unquote(value)
             body = self.read_body() if method in ("POST", "PUT", "PATCH") else b""
 
             if path.startswith("/api/"):
                 if path.rstrip("/") != "/api/health" and not self._token_ok():
-                    self.send_json({"ok": False, "message": "토큰이 필요합니다. 대시보드를 새로 열어 주세요."}, 401)
+                    self.send_json(
+                        {"ok": False, "message": "토큰이 필요합니다. 대시보드를 새로 열어 주세요."}, 401
+                    )
                     return
                 try:
                     server.handle_api(self, method, path, query, body)

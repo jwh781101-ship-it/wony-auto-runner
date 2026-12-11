@@ -1,72 +1,122 @@
 import json
 
+import pytest
+
 from app.store import Store, normalize_steps, normalize_task
 
 
-def test_add_update_delete(store):
-    task = store.add({"name": "테스트", "startUrl": "https://example.com"})
-    assert task["id"].startswith("t")
-    assert task["mode"] == "script"
+def test_normalize_v3_steps_and_bounds():
+    steps = normalize_steps(
+        [
+            {"type": "open_url", "url": "naver.com"},
+            {"type": "focus_window", "window": " Chrome ", "maximize": False},
+            {"type": "screen_click", "x": "120", "y": 340, "button": "double"},
+            {"type": "screen_click", "x": 1, "y": 2, "button": "이상한값"},
+            {"type": "type_text", "text": "홍길동", "secretRef": "kb_pw", "method": "type"},
+            {"type": "key_press", "keys": "Ctrl+S"},
+            {"type": "wait", "seconds": 2.5},
+            {"type": "pause", "message": "로그인 후 계속", "timeoutSec": 999999},
+            {"type": "launch_app", "path": ' "C:\\App\\a.exe" ', "wait": True, "waitSeconds": 9999},
+            {"type": "download_url", "url": "https://a.com/x.xlsx", "filename": "x.xlsx"},
+            {"type": "이상한타입"},
+        ]
+    )
+    assert [s["type"] for s in steps] == [
+        "open_url", "focus_window", "screen_click", "screen_click", "type_text",
+        "key_press", "wait", "pause", "launch_app", "download_url",
+    ]
+    assert steps[0]["url"] == "https://naver.com"
+    assert steps[1]["window"] == "Chrome" and steps[1]["maximize"] is False
+    assert steps[2]["x"] == 120 and steps[2]["button"] == "double"
+    assert steps[3]["button"] == "left"
+    assert steps[4]["secretRef"] == "kb_pw" and steps[4]["method"] == "type"
+    assert steps[6]["ms"] == 2500
+    assert steps[7]["timeoutSec"] == 7200
+    assert steps[8]["path"] == "C:\\App\\a.exe" and steps[8]["waitSeconds"] == 600
 
-    updated = store.update(task["id"], {"name": "이름 변경", "schedule": {"type": "daily", "time": "08:10"}})
-    assert updated["name"] == "이름 변경"
-    assert updated["schedule"]["time"] == "08:10"
-    assert store.get(task["id"])["name"] == "이름 변경"
 
-    assert store.delete(task["id"]) is True
-    assert store.get(task["id"]) is None
+def test_legacy_v2_steps_become_simple_v3_steps():
+    steps = normalize_steps(
+        [
+            {"type": "goto", "url": "https://bank.example"},
+            {"type": "wait", "ms": 1000},
+            {"type": "wait_for_login", "timeoutMs": 120000},
+            {"type": "click", "selector": "#a"},
+            {"type": "fill", "selector": "#b", "value": "x"},
+            {"type": "browser_bookmark", "title": "카카오 백업"},
+            {"type": "browser_bookmark", "url": "https://kakao.example"},
+            {"type": "browser_steps", "steps": [{"type": "click", "selector": "#c"}]},
+        ]
+    )
+    assert [s["type"] for s in steps] == [
+        "open_url", "wait", "pause", "pause", "pause", "open_url", "pause",
+    ]
+    # 연속된 옛 브라우저 단계(click·fill)는 안내 한 번으로 합쳐진다.
+    assert steps[3]["migrated"] is True
+    assert "북마크" in steps[4]["message"]
+    assert steps[5]["url"] == "https://kakao.example"
+
+
+def test_start_url_moves_into_first_step():
+    task = normalize_task({"name": "은행", "startUrl": "bank.example"})
+    assert task["steps"][0]["type"] == "open_url"
+    assert task["steps"][0]["url"] == "https://bank.example"
+    assert task["steps"][0]["migrated"] is True
+
+    task = normalize_task({"name": "은행", "startUrl": "bank.example", "steps": [{"type": "open_url", "url": "https://a.com"}]})
+    assert len(task["steps"]) == 1
 
 
 def test_task_defaults_and_clamps():
-    task = normalize_task(
+    task = normalize_task({"name": "  ", "timeoutSeconds": 999999, "schedule": {"type": "hourly"}})
+    assert task["name"] == "이름 없는 작업"
+    assert task["timeoutSeconds"] == 7200
+    assert task["schedule"]["type"] == "manual"
+    assert task["enabled"] is True
+
+
+def test_add_update_delete_and_order(store):
+    first = store.add({"name": "첫째"})
+    second = store.add({"name": "둘째"})
+    assert first["id"].startswith("t")
+    assert [t["name"] for t in store.tasks()] == ["첫째", "둘째"]
+
+    updated = store.update(first["id"], {"name": "이름 변경", "schedule": {"type": "daily", "time": "08:10"}})
+    assert updated["name"] == "이름 변경"
+    assert updated["schedule"]["time"] == "08:10"
+
+    ordered = store.reorder(second["id"], -1)
+    assert [t["name"] for t in ordered] == ["둘째", "이름 변경"]
+
+    assert store.delete(first["id"]) is True
+    assert store.get(first["id"]) is None
+
+
+def test_export_hides_secret_values(store):
+    store.add(
         {
-            "name": "  ",
-            "mode": "이상한값",
-            "timeoutSeconds": 999999,
-            "settleSeconds": 1,
-            "windowMode": "?",
-            "loginTimeoutMin": 99,
+            "name": "비번",
+            "steps": [{"type": "type_text", "text": "plain-text-password", "secretRef": "kb_pw"}],
         }
     )
-    assert task["name"] == "이름 없는 작업"
-    assert task["mode"] == "script"
-    assert task["timeoutSeconds"] == 7200
-    assert task["settleSeconds"] == 3
-    assert task["windowMode"] == "visible"
-    assert task["loginTimeoutMin"] == 60
-
-
-def test_steps_keep_iframe_and_login_fields():
-    steps = normalize_steps(
-        [
-            {"type": "click", "selector": "#a", "frameUrl": "https://bank.example/frame", "frameSelector": "#mainFrame"},
-            {"type": "fill", "selector": "#id", "value": "hong", "frameUrl": "https://bank.example/frame"},
-            {"type": "wait_for_login", "selector": ".account", "url": "/main.do", "timeoutMs": 120000},
-            {"type": "unknown"},
-            {"type": "wait", "ms": 1500},
-        ]
-    )
-    assert len(steps) == 4
-    assert steps[0]["frameUrl"] == "https://bank.example/frame"
-    assert steps[0]["frameSelector"] == "#mainFrame"
-    assert steps[1]["value"] == "hong"
-    assert steps[2]["type"] == "wait_for_login"
-    assert steps[2]["timeoutMs"] == 120000
-    assert steps[3]["ms"] == 1500
+    payload = store.export_payload()
+    exported = payload["tasks"][0]["steps"]
+    assert "plain-text-password" not in json.dumps(payload, ensure_ascii=False)
+    assert exported[0]["secretRef"] == "kb_pw"
+    assert "text" not in exported[0]
 
 
 def test_export_import_roundtrip(store):
-    store.add({"name": "A", "startUrl": "https://a.example"})
-    store.add({"name": "B", "mode": "steps", "steps": [{"type": "click", "selector": "#go"}]})
+    store.add({"name": "A", "steps": [{"type": "open_url", "url": "https://a.example"}]})
+    store.add({"name": "B", "steps": [{"type": "wait", "ms": 1000}]})
     payload = store.export_payload()
-    assert payload["app"] == "WonyAutoRunner"
+    assert payload["version"] == 3
     assert len(payload["tasks"]) == 2
     assert "lastRun" not in payload["tasks"][0]
 
     other = Store(base=store.base.parent / "other")
     added, skipped = other.import_payload(json.loads(json.dumps(payload)))
-    assert len(added) == 2
-    assert skipped == []
+    assert len(added) == 2 and skipped == []
     assert [t["name"] for t in other.tasks()] == ["A", "B"]
 
 
@@ -79,8 +129,6 @@ def test_import_single_task_and_array(store):
 
 
 def test_import_rejects_unknown_shape(store):
-    import pytest
-
     with pytest.raises(ValueError):
         store.import_payload({"foo": "bar"})
 
@@ -90,9 +138,41 @@ def test_settings_update_is_bounded(store):
     assert settings["graceMinutes"] == 720
     assert settings["keepRunHistory"] == 20
     assert "unknown" not in settings
+    assert settings["autostart"] is False
 
 
 def test_runs_are_recorded(store):
     store.record_run({"taskId": "t1", "name": "테스트", "status": "success", "ts": "2026-12-10T09:00:00"})
-    rows = store.recent_runs(10)
-    assert rows[0]["name"] == "테스트"
+    assert store.recent_runs(10)[0]["name"] == "테스트"
+
+
+def test_v2_tasks_json_loads(tmp_path):
+    base = tmp_path / "legacy"
+    base.mkdir()
+    (base / "tasks.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "tasks": [
+                    {
+                        "id": "told",
+                        "name": "v2 은행",
+                        "startUrl": "https://obank.kbstar.com",
+                        "mode": "steps",
+                        "steps": [
+                            {"type": "browser_bookmark", "title": "거래내역"},
+                            {"type": "screen_click", "x": 100, "y": 200},
+                        ],
+                        "schedule": {"type": "weekly", "time": "07:30", "days": [0]},
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    store = Store(base=base)
+    task = store.tasks()[0]
+    assert task["name"] == "v2 은행"
+    assert [s["type"] for s in task["steps"]] == ["open_url", "pause", "screen_click"]
+    assert task["schedule"]["type"] == "weekly"

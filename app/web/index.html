@@ -3,363 +3,268 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>WonyAutoRunner · 통합 자동화</title>
-<link rel="icon" href="data:,">
+<title>WonyAutoRunner · 내 크롬 그대로 자동화</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%233b5bfd'/%3E%3Cpath d='M14 20l8 26 10-18 10 18 8-26' fill='none' stroke='white' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+
 <header class="topbar">
   <div class="brand">
     <span class="logo">W</span>
     <div class="brand-text">
       <h1>WonyAutoRunner</h1>
-      <p>노조 업무 통합 자동화 · v<span id="version">__WONY_VERSION__</span></p>
+      <p>내 크롬 그대로, 딸깍딸깍 자동화</p>
     </div>
   </div>
   <div class="topbar-right">
-    <span class="chip" id="statusChip">확인 중…</span>
-    <span class="chip bridge" id="bridgeChip" title="WonyAutoExtension 연결 상태">확장 확인 중…</span>
-    <button class="btn ghost" id="btnTemplates">🧩 템플릿</button>
-    <button class="btn ghost" id="btnLogin">🔑 로그인 브라우저</button>
-    <button class="btn ghost" id="btnSettings">⚙️ 설정</button>
-    <button class="btn ghost danger" id="btnQuit">프로그램 종료</button>
+    <span class="status-pill" id="statusPill"><i></i><span id="statusText">확인 중…</span></span>
+    <button class="icon-btn" id="btnSettings" title="설정">⚙️<span class="sr">설정</span></button>
+    <button class="icon-btn danger" id="btnQuit" title="프로그램 종료">⏻<span class="sr">종료</span></button>
   </div>
 </header>
 
+<div class="pause-bar hidden" id="pauseBar" role="alert">
+  <div class="pause-badge">⏸</div>
+  <div class="pause-copy">
+    <b>잠깐 멈췄습니다</b>
+    <p id="pauseMessage">직접 할 일을 마친 뒤 [계속하기]를 눌러 주세요.</p>
+  </div>
+  <button class="btn continue" id="btnContinue">계속하기</button>
+</div>
+
 <main>
-  <section id="banner" class="banner hidden"></section>
-
-  <section class="card now-card" id="nowCard">
-    <div class="now-left">
-      <div class="now-title" id="nowTitle">대기 중</div>
-      <div class="now-sub" id="nowSub">예약된 작업이 없으면 아무 일도 하지 않습니다.</div>
+  <section class="run-card card hidden" id="runCard">
+    <div class="spinner" aria-hidden="true"></div>
+    <div class="run-copy">
+      <b id="runTitle">실행 중</b>
+      <p id="runProgress">준비 중…</p>
+      <div class="run-log" id="runLog"></div>
     </div>
-    <div class="now-right" id="nowActions"></div>
-  </section>
-  <div class="progress-log hidden" id="runLogBox"><div id="runLog"></div></div>
-
-  <section class="toolbar">
-    <div>
-      <h2>내 작업</h2>
-      <p class="muted" id="taskSummary"></p>
-    </div>
-    <div class="toolbar-actions">
-      <button class="btn ghost" id="btnExport">📤 작업 내보내기</button>
-      <label class="btn ghost" for="importFile">📥 작업 가져오기</label>
-      <input type="file" id="importFile" accept=".json,application/json" hidden>
-      <button class="btn primary" id="btnNew">+ 새 작업</button>
-    </div>
+    <button class="btn ghost" id="btnStop">중지</button>
   </section>
 
-  <section id="taskList" class="task-grid"></section>
+  <section class="hero">
+    <div class="hero-copy">
+      <span class="eyebrow">누구나 쓸 수 있는 PC 자동화</span>
+      <h2>무엇을 자동으로<br>할까요?</h2>
+      <p>크롬에 로그인해 둔 그대로 움직입니다.<br>카톡·은행·네이버 로그인이 풀리지 않아요.</p>
+      <div class="hero-actions">
+        <button class="btn primary xl" id="btnNew">+ 새 작업 만들기</button>
+        <button class="btn ghost xl" id="btnHow">사용법 보기</button>
+      </div>
+    </div>
+    <div class="hero-art" aria-hidden="true">
+      <div class="art-window">
+        <div class="art-bar"><i></i><i></i><i></i><span>지금 쓰는 크롬</span></div>
+        <div class="art-row"><span class="art-chip">🌐 주소 열기</span><span class="art-line"></span></div>
+        <div class="art-row"><span class="art-chip">🖱️ 화면 클릭</span><span class="art-dot"></span></div>
+        <div class="art-row"><span class="art-chip">⌨️ 글자 입력</span><span class="art-line short"></span></div>
+        <div class="art-cursor">➤</div>
+      </div>
+      <div class="art-card">🎯 위치만 찍으면 끝!</div>
+    </div>
+  </section>
 
-  <section class="card">
+  <section class="examples" id="exampleBar">
+    <button class="example" data-template="kakao-bookmark-example">
+      <span class="example-icon kakao">💬</span>
+      <span><b>카카오 북마크 클릭 예시</b><small>위치만 찍으면 바로 실행</small></span>
+      <span class="example-go">→</span>
+    </button>
+    <button class="example" data-template="bank-example">
+      <span class="example-icon bank">🏦</span>
+      <span><b>은행 조회 클릭 예시</b><small>로그인은 직접, 클릭은 자동</small></span>
+      <span class="example-go">→</span>
+    </button>
+  </section>
+
+  <section class="section">
     <div class="section-head">
-      <h2>최근 실행 기록</h2>
+      <div>
+        <h2>내 작업</h2>
+        <p class="muted" id="taskSummary">아직 만든 작업이 없습니다.</p>
+      </div>
+      <div class="section-tools">
+        <button class="btn tiny ghost" id="btnHow2">❓ 사용법</button>
+        <button class="btn tiny ghost" id="btnExport">📤 내보내기</button>
+        <label class="btn tiny ghost" for="importFile">📥 가져오기</label>
+        <input type="file" id="importFile" accept=".json,application/json" hidden>
+        <button class="btn tiny primary" id="btnNew2">+ 새 작업</button>
+      </div>
+    </div>
+    <div id="taskList" class="task-grid"></div>
+    <div id="emptyTasks" class="empty-tasks">
+      <div class="empty-art">🤖</div>
+      <b>아직 작업이 없어요</b>
+      <p>[+ 새 작업 만들기]를 누르고, 하고 싶은 일을 순서대로 담아 보세요.</p>
+      <button class="btn primary" id="btnNew3">첫 작업 만들기</button>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head">
+      <h2>최근 실행</h2>
       <button class="btn tiny ghost" id="btnRefresh">새로고침</button>
     </div>
-    <div id="runs" class="run-list"></div>
+    <div id="runs" class="runs"></div>
   </section>
 
   <footer class="foot">
     <span>데이터 폴더: <code id="dataDir">-</code></span>
-    <span>·</span>
-    <button class="link" data-open="data">데이터 폴더 열기</button>
-    <button class="link" data-open="logs">로그 폴더 열기</button>
-    <button class="link" data-open="downloads">다운로드 폴더 열기</button>
+    <button class="link" data-open="data">폴더 열기</button>
+    <button class="link" data-open="logs">로그</button>
+    <span class="foot-version">v<span id="version">__WONY_VERSION__</span></span>
   </footer>
 </main>
 
-<!-- ================= 작업 편집 ================= -->
-<div class="modal hidden" id="taskModal">
-  <div class="modal-panel wide">
-    <div class="modal-head">
-      <h2 id="taskModalTitle">새 작업</h2>
-      <button class="icon" data-close="taskModal">✕</button>
-    </div>
-    <div class="modal-body">
-      <div class="grid-2">
-        <label class="field">
-          <span>작업 이름 <b class="req">*</b></span>
-          <input id="fName" type="text" maxlength="80" placeholder="예: KB 거래내역 조회·엑셀">
-        </label>
-        <label class="field">
-          <span>시작 URL (선택)</span>
-          <input id="fUrl" type="text" placeholder="https://obank.kbstar.com">
-        </label>
+<!-- ============================ 작업 편집 ============================ -->
+<div class="modal hidden" id="editorModal">
+  <div class="sheet">
+    <header class="sheet-head">
+      <div>
+        <span class="sheet-kicker" id="editorKicker">새 작업</span>
+        <h2 id="editorTitle">무엇을 자동으로 할까요?</h2>
       </div>
+      <button class="icon-btn" data-close="editorModal">✕</button>
+    </header>
+    <div class="sheet-body">
       <label class="field">
-        <span>메모</span>
-        <input id="fNote" type="text" maxlength="200" placeholder="이 작업이 무엇을 하는지 적어 두세요 (선택)">
+        <span>작업 이름</span>
+        <input id="fName" type="text" maxlength="80" placeholder="예: 아침에 카카오 백업">
+      </label>
+      <label class="field">
+        <span>메모 <em>(선택)</em></span>
+        <input id="fNote" type="text" maxlength="200" placeholder="이 작업이 무엇을 하는지 적어 두세요">
       </label>
 
-      <div class="field">
-        <span>실행 방식</span>
-        <div class="seg">
-          <button type="button" class="seg-btn active" data-mode="steps">🎬 단계 재생 (PC · 현재 브라우저)</button>
-          <button type="button" class="seg-btn" data-mode="script">🧩 북마클릿 / JS 코드 (새 창)</button>
-        </div>
-        <p class="hint" id="modeHint">분류별 단계를 순서대로 실행합니다. 브라우저 단계는 지금 쓰는 크롬/엣지 탭에서 실행됩니다.</p>
+      <div class="block-head">
+        <h3>이 작업이 할 일</h3>
+        <span class="hint">위에서 아래로 순서대로 실행됩니다</span>
+      </div>
+      <div id="stepList" class="step-list"></div>
+      <div id="emptySteps" class="empty-steps">
+        <p>아래 버튼을 눌러 첫 단계를 추가하세요.</p>
       </div>
 
-      <div id="stepsPane">
-        <div class="step-add">
-          <select id="addCategory" title="분류"></select>
-          <select id="addType" title="동작"></select>
-          <button class="btn accent" id="btnAddStep" type="button">+ 단계 추가</button>
-          <span class="hint">분류를 고르면 그 분류의 동작이 추가됩니다. 추가한 뒤 빈칸을 채우세요.</span>
-        </div>
-        <div id="stepsList" class="step-list"></div>
-        <p class="hint" style="margin:8px 2px 0">
-          🖱️ 위치 찍기: 버튼을 누르고 3초 안에 마우스를 클릭할 곳에 올려 두면 좌표가 자동으로 들어갑니다.
-          끈 단계(체크 해제)는 실행하지 않습니다.
-        </p>
-        <div class="record-row" style="margin-top:10px">
-          <button class="btn accent" id="btnRecord" type="button">🎬 녹화하기 (브라우저 클릭·입력)</button>
-          <span class="hint" id="recordHint">브라우저가 열리면 평소처럼 클릭·입력하세요. iframe 안의 버튼도 기록됩니다.</span>
-        </div>
+      <div class="palette">
+        <button class="palette-btn" data-add="open_url"><span>🌐</span><b>주소 열기</b><small>크롬에 새 탭으로</small></button>
+        <button class="palette-btn" data-add="focus_window"><span>🪟</span><b>창 앞으로</b><small>크롬·카톡 맨 앞으로</small></button>
+        <button class="palette-btn" data-add="screen_click"><span>🖱️</span><b>화면 클릭</b><small>위치만 찍으면 끝</small></button>
+        <button class="palette-btn" data-add="type_text"><span>⌨️</span><b>글자 입력</b><small>한글·비밀번호</small></button>
+        <button class="palette-btn" data-add="key_press"><span>⏎</span><b>키 입력</b><small>Enter·Tab·Ctrl+S</small></button>
+        <button class="palette-btn" data-add="wait"><span>⏳</span><b>기다리기</b><small>3초·10초</small></button>
+        <button class="palette-btn" data-add="pause"><span>⏸️</span><b>직접 조작 기다리기</b><small>로그인·인증서</small></button>
+        <button class="palette-btn subtle" data-add="launch_app"><span>🖥</span><b>프로그램 실행</b><small>.exe 파일</small></button>
       </div>
 
-      <div id="scriptPane" class="hidden">
-        <label class="field">
-          <span>실행할 코드 (javascript: 로 시작해도 자동 정리됩니다)</span>
-          <textarea id="fScript" rows="8" placeholder="javascript:(()=>{ ... })();"></textarea>
-        </label>
-        <div class="grid-2">
-          <label class="field">
-            <span>완료 조건 (선택)</span>
-            <input id="fWaitFor" type="text" placeholder="예: window._KAKAO_BACKUP_RESULT">
-            <p class="hint">비워 두면 <code>_KAKAO_BACKUP_RESULT</code>, <code>_AUTO_RUNNER_DONE</code>, 화면 진행상태를 자동 감지합니다.</p>
-          </label>
-          <label class="field">
-            <span>페이지 안정화 대기(초)</span>
-            <input id="fSettle" type="number" min="3" max="600" value="20">
-            <p class="hint">완료 신호가 없는 사이트에서 이만큼 기다린 뒤 마칩니다.</p>
-          </label>
+      <div class="schedule-box">
+        <div class="block-head">
+          <h3>언제 실행할까요?</h3>
+          <span class="hint">대시보드를 닫아도 트레이에서 계속됩니다</span>
         </div>
-      </div>
-
-      <div class="grid-3">
-        <label class="field">
-          <span>실행 창 (기존 웹 단계)</span>
-          <select id="fWindow">
-            <option value="visible">화면 보면서 실행</option>
-            <option value="background">백그라운드(창 없이)</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>제한 시간(초)</span>
-          <input id="fTimeout" type="number" min="10" max="7200" value="600">
-        </label>
-        <label class="field">
-          <span>다운로드 저장 폴더</span>
-          <input id="fDownloadDir" type="text" placeholder="비우면 내 다운로드\WonyAutoRunner\작업이름">
-        </label>
-      </div>
-
-      <div class="grid-2">
-        <label class="field">
-          <span>예약</span>
-          <select id="fScheduleType">
-            <option value="manual">수동 실행만</option>
-            <option value="daily">매일</option>
-            <option value="weekly">매주 (요일 선택)</option>
-            <option value="monthly">매월 (날짜)</option>
-          </select>
-        </label>
-        <label class="field" id="scheduleTimeField">
-          <span>시각</span>
-          <input id="fScheduleTime" type="time" value="09:00">
-        </label>
-      </div>
-      <div class="field hidden" id="scheduleDaysField">
-        <span>요일</span>
-        <div class="days" id="fDays">
-          <label><input type="checkbox" value="0" checked>월</label>
-          <label><input type="checkbox" value="1" checked>화</label>
-          <label><input type="checkbox" value="2" checked>수</label>
-          <label><input type="checkbox" value="3" checked>목</label>
-          <label><input type="checkbox" value="4" checked>금</label>
-          <label><input type="checkbox" value="5">토</label>
-          <label><input type="checkbox" value="6">일</label>
+        <div class="seg" id="scheduleTypes">
+          <button data-type="manual">수동</button>
+          <button data-type="daily">매일</button>
+          <button data-type="weekly">매주</button>
+          <button data-type="monthly">매월</button>
         </div>
-      </div>
-      <div class="field hidden" id="scheduleDayField">
-        <span>매월 며칠</span>
-        <input id="fScheduleDay" type="number" min="1" max="31" value="1" style="max-width:120px">
+        <div id="scheduleDetail" class="schedule-detail"></div>
+        <p class="schedule-summary" id="scheduleSummary"></p>
       </div>
 
-      <label class="check">
-        <input type="checkbox" id="fEnabled" checked>
-        <span>이 작업 사용 (끄면 예약이 실행되지 않습니다)</span>
+      <label class="field inline">
+        <span>한 번 실행할 때 최대</span>
+        <span class="inline-input"><input id="fTimeout" type="number" min="1" max="120" value="10"> 분</span>
+        <em>안에 끝나야 합니다</em>
       </label>
     </div>
-    <div class="modal-foot">
-      <button class="btn ghost danger hidden" id="btnDeleteTask">삭제</button>
+    <footer class="sheet-foot">
+      <button class="btn ghost danger" id="btnDeleteTask">삭제</button>
       <div class="spacer"></div>
-      <button class="btn ghost" data-close="taskModal">취소</button>
+      <button class="btn ghost" data-close="editorModal">취소</button>
       <button class="btn primary" id="btnSaveTask">저장</button>
-    </div>
+    </footer>
   </div>
 </div>
 
-<!-- ================= 녹화 ================= -->
-<div class="modal hidden" id="recordModal">
-  <div class="modal-panel">
-    <div class="modal-head">
-      <h2>🎬 동작 녹화</h2>
-      <button class="icon" data-close="recordModal">✕</button>
-    </div>
-    <div class="modal-body">
-      <p class="hint" id="recordTargetHint">브라우저가 열리면 평소처럼 클릭·입력하고, 화면 왼쪽 아래 <b>저장</b>을 누르세요.</p>
-      <label class="field">
-        <span>시작 URL</span>
-        <input id="rUrl" type="text" placeholder="https://...">
-      </label>
-      <div class="record-status" id="recordStatus">대기 중</div>
-      <p class="hint">은행 iframe 안 클릭도 기록됩니다. 은행은 로그인한 탭에서 시작하려면 시작 URL을 조회 화면 주소로 두세요.</p>
-    </div>
-    <div class="modal-foot">
-      <button class="btn ghost" id="btnRecordCancel">녹화 취소</button>
-      <div class="spacer"></div>
-      <button class="btn primary" id="btnRecordStart">녹화 시작</button>
-      <button class="btn ghost" data-close="recordModal">닫기</button>
-    </div>
-  </div>
-</div>
-
-<!-- ================= 템플릿 ================= -->
-<div class="modal hidden" id="templateModal">
-  <div class="modal-panel">
-    <div class="modal-head">
-      <h2>🧩 원클릭 템플릿</h2>
-      <button class="icon" data-close="templateModal">✕</button>
-    </div>
-    <div class="modal-body">
-      <p class="hint">좌표·비밀번호·북마크 이름·조회 단계는 빈칸으로 들어옵니다. 작업을 만든 뒤 내 환경에 맞게 채우세요.</p>
-      <div id="templateList" class="template-list"></div>
-    </div>
-    <div class="modal-foot">
-      <div class="spacer"></div>
-      <button class="btn ghost" data-close="templateModal">닫기</button>
-    </div>
-  </div>
-</div>
-
-<!-- ================= 로그인 ================= -->
-<div class="modal hidden" id="loginModal">
-  <div class="modal-panel">
-    <div class="modal-head">
-      <h2>🔑 로그인용 브라우저</h2>
-      <button class="icon" data-close="loginModal">✕</button>
-    </div>
-    <div class="modal-body">
-      <p class="hint">새 창(Playwright)으로 여는 로그인입니다. 지금 쓰는 크롬/엣지를 그대로 쓰려면 확장을 연결하고 단계의 <b>로그인 대기</b>를 쓰세요.</p>
-      <label class="field">
-        <span>사이트 주소</span>
-        <input id="lUrl" type="text" placeholder="https://business.kakao.com/...">
-      </label>
-      <div class="record-status" id="loginStatus">대기 중</div>
-    </div>
-    <div class="modal-foot">
-      <button class="btn ghost" id="btnLoginClose">창 닫기</button>
-      <div class="spacer"></div>
-      <button class="btn primary" id="btnLoginOpen">브라우저 열기</button>
-      <button class="btn ghost" data-close="loginModal">닫기</button>
-    </div>
-  </div>
-</div>
-
-<!-- ================= 설정 ================= -->
+<!-- ============================ 설정 ============================ -->
 <div class="modal hidden" id="settingsModal">
-  <div class="modal-panel wide">
-    <div class="modal-head">
-      <h2>⚙️ 설정</h2>
-      <button class="icon" data-close="settingsModal">✕</button>
-    </div>
-    <div class="modal-body">
+  <div class="sheet narrow">
+    <header class="sheet-head">
+      <div>
+        <span class="sheet-kicker">설정</span>
+        <h2>내 PC에 맞추기</h2>
+      </div>
+      <button class="icon-btn" data-close="settingsModal">✕</button>
+    </header>
+    <div class="sheet-body">
       <label class="check">
         <input type="checkbox" id="sAutostart">
-        <span>Windows 시작 시 자동으로 실행 (로그인하면 트레이에 뜹니다)</span>
+        <span><b>Windows 시작 시 자동 실행</b><small>로그인하면 트레이에 조용히 떠 있습니다.</small></span>
       </label>
-      <label class="field">
-        <span>기본 다운로드 폴더 (비우면 내 다운로드\WonyAutoRunner)</span>
-        <input id="sDownloadDir" type="text" placeholder="예: C:\Users\me\Downloads\WonyAutoRunner">
+      <label class="check">
+        <input type="checkbox" id="sMinimize">
+        <span><b>트레이 아이콘 표시</b><small>대시보드를 닫아도 트레이에서 예약이 계속 실행됩니다.</small></span>
       </label>
-      <div class="grid-2">
-        <label class="field">
-          <span>예약 허용 시간(분)</span>
-          <input id="sGrace" type="number" min="0" max="720" value="15">
-          <p class="hint">PC가 꺼져 있어 놓친 예약을 이 시간 안에서만 실행합니다.</p>
-        </label>
-        <label class="field">
-          <span>사용 브라우저 (기존 웹 단계)</span>
-          <select id="sChannel">
-            <option value="auto">자동 (Edge 우선)</option>
-            <option value="msedge">Microsoft Edge</option>
-            <option value="chrome">Google Chrome</option>
-          </select>
-        </label>
+      <div class="field">
+        <span>놓친 예약을 실행하는 시간 <em>(분)</em></span>
+        <input id="sGrace" type="number" min="0" max="720" value="15">
+        <p class="hint">PC가 꺼져 있어 놓친 예약을 이 시간 안에서만 실행합니다.</p>
       </div>
 
-      <div class="settings-block">
-        <h3>🧩 브라우저 확장 연결 (WonyAutoExtension)</h3>
-        <label class="check">
-          <input type="checkbox" id="sBridge">
-          <span>PC ↔ 확장 로컬 브리지 사용 (127.0.0.1)</span>
-        </label>
-        <div class="grid-2" style="margin-top:8px">
-          <label class="field">
-            <span>포트</span>
-            <input id="sBridgePort" type="number" min="1024" max="65535" value="17891">
-            <p class="hint">확장 옵션 → PC 프로그램 연결의 포트와 같아야 합니다.</p>
-          </label>
-          <div class="field">
-            <span>연결 상태</span>
-            <div id="sBridgeStatus" class="muted">확인 중…</div>
-            <button class="btn tiny" id="btnBridgeTest" type="button">연결 확인</button>
-          </div>
-        </div>
-        <p class="hint">확장이 켜져 있으면 “지금 브라우저에서 열기 · 북마크 실행 · 조회 단계 · 로그인 대기”를 확장이 실행하고 결과를 돌려줍니다.</p>
+      <div class="divider"></div>
+      <div class="block-head">
+        <h3>🔒 비밀번호 보관함</h3>
+        <span class="hint">값은 화면·기록·내보내기에 나오지 않습니다</span>
+      </div>
+      <div id="secretList" class="secret-list"></div>
+      <div class="secret-add">
+        <input id="secretName" type="text" maxlength="40" placeholder="이름 (예: 국민은행 비번)">
+        <input id="secretValue" type="password" placeholder="비밀번호 값" autocomplete="new-password">
+        <button class="btn tiny primary" id="btnSaveSecret">등록</button>
       </div>
 
-      <div class="settings-block">
-        <h3>🔒 비밀번호 보관함 (로컬 저장 · 작업 파일에 값이 들어가지 않음)</h3>
-        <div id="secretList" class="secret-list"></div>
-        <div class="secret-add">
-          <input id="secretName" type="text" placeholder="이름 (예: kb_account_pw)" maxlength="40">
-          <input id="secretValue" type="password" placeholder="비밀번호 값" autocomplete="new-password">
-          <button class="btn tiny primary" id="btnSaveSecret" type="button">등록</button>
-        </div>
-        <p class="hint">단계의 ‘키보드 입력’에서 이 이름을 고르면 값은 화면·기록·내보내기에 나타나지 않습니다. Windows 에서는 DPAPI 로 암호화됩니다.</p>
-      </div>
-
+      <div class="divider"></div>
       <div class="info-box">
-        <div><b>브라우저</b>: <span id="sBrowser">-</span></div>
-        <div><b>프로필</b>: <code id="sProfile">-</code></div>
-        <div><b>데이터</b>: <code id="sData">-</code></div>
-        <div><b>버전</b>: <span id="sVersion">-</span></div>
+        <div><b>버전</b><span id="sVersion">-</span></div>
+        <div><b>데이터</b><code id="sData">-</code></div>
+        <div><b>이 PC</b><span id="sPlatform">-</span></div>
       </div>
     </div>
-    <div class="modal-foot">
-      <button class="btn ghost" data-open="profile">프로필 폴더</button>
+    <footer class="sheet-foot">
+      <button class="btn ghost" data-open="data">데이터 폴더 열기</button>
       <div class="spacer"></div>
       <button class="btn primary" id="btnSaveSettings">저장</button>
-    </div>
+    </footer>
   </div>
 </div>
 
-<!-- ================= 실행 상세 ================= -->
-<div class="modal hidden" id="runModal">
-  <div class="modal-panel wide">
-    <div class="modal-head">
-      <h2 id="runModalTitle">실행 상세</h2>
-      <button class="icon" data-close="runModal">✕</button>
+<!-- ============================ 사용법 ============================ -->
+<div class="modal hidden" id="howModal">
+  <div class="sheet narrow">
+    <header class="sheet-head">
+      <div>
+        <span class="sheet-kicker">사용법</span>
+        <h2>3분이면 끝나요</h2>
+      </div>
+      <button class="icon-btn" data-close="howModal">✕</button>
+    </header>
+    <div class="sheet-body how">
+      <div class="how-step"><span>1</span><div><b>하고 싶은 일을 순서대로 담기</b><p>🌐 주소 열기 → 🖱️ 화면 클릭 → ⏳ 기다리기. 버튼만 누르면 됩니다.</p></div></div>
+      <div class="how-step"><span>2</span><div><b>클릭할 곳은 [🎯 위치 찍기]</b><p>버튼을 누르고 3초 안에 마우스를 클릭할 곳에 올려 두세요. 좌표가 자동으로 저장됩니다.</p></div></div>
+      <div class="how-step"><span>3</span><div><b>로그인은 직접, 나머지는 자동</b><p>인증서·카톡 로그인은 [⏸ 직접 조작 기다리기]로 멈춰 두면, 끝난 뒤 [계속하기]만 누르면 됩니다.</p></div></div>
+      <div class="how-step"><span>4</span><div><b>▶ 지금 실행 또는 예약</b><p>매일·매주·매월 원하는 시각에 자동으로 실행됩니다. 창을 닫아도 트레이에서 계속 돼요.</p></div></div>
+      <div class="tip">💡 이 프로그램은 새 브라우저를 만들지 않습니다. 지금 로그인해 둔 크롬·엣지를 그대로 씁니다. 그래서 카톡·은행·네이버 로그인이 풀리지 않아요.</div>
     </div>
-    <div class="modal-body" id="runModalBody"></div>
+    <footer class="sheet-foot">
+      <div class="spacer"></div>
+      <button class="btn primary" data-close="howModal">알겠어요</button>
+    </footer>
   </div>
 </div>
 
+<datalist id="windowOptions"></datalist>
 <div class="toast hidden" id="toast"></div>
 
 <script>

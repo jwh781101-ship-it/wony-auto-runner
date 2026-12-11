@@ -1,1054 +1,994 @@
-/* WonyAutoRunner 대시보드 (v2) */
-(function () {
-  "use strict";
+/* WonyAutoRunner v3 — 대시보드 */
+'use strict';
 
-  const CFG = window.__WONY__ || { token: "", version: "?", port: 0 };
-  const $ = (sel, root) => (root || document).querySelector(sel);
-  const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+const { token, version, port } = window.__WONY__;
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
-  const STATUS = {
-    success: { label: "성공", cls: "green" },
-    warning: { label: "확인 필요", cls: "amber" },
-    error: { label: "오류", cls: "red" },
-    login_required: { label: "로그인 필요", cls: "violet" },
-    stopped: { label: "중지", cls: "gray" }
-  };
-  const MODE_LABEL = { steps: "단계 재생", script: "JS/북마클릿" };
+const META = {
+  open_url: { icon: '🌐', label: '주소 열기' },
+  focus_window: { icon: '🪟', label: '창 앞으로' },
+  screen_click: { icon: '🖱️', label: '화면 클릭' },
+  type_text: { icon: '⌨️', label: '글자 입력' },
+  key_press: { icon: '⏎', label: '키 입력' },
+  wait: { icon: '⏳', label: '기다리기' },
+  pause: { icon: '⏸️', label: '직접 조작 기다리기' },
+  launch_app: { icon: '🖥', label: '프로그램 실행' },
+  download_url: { icon: '💾', label: '파일 내려받기' },
+};
+const DAYS = ['월', '화', '수', '목', '금', '토', '일'];
 
-  /* ------------------------------------------------------------------ 단계 정의
-   * 분류(6) → 동작 → 입력칸.
-   */
-  const STEP_DEFS = {
-    launch_app: {
-      cat: "app", label: "프로그램 실행", fields: [
-        { key: "path", label: "프로그램 경로", ph: "C:\\Program Files\\...\\program.exe", wide: true },
-        { key: "args", label: "실행 인자", ph: "(선택) --옵션 값" },
-        { key: "cwd", label: "시작 폴더", ph: "(선택)" },
-        { key: "wait", label: "끝날 때까지 기다림", type: "check" },
-        { key: "waitSeconds", label: "대기(초)", type: "number", min: 1, max: 600 }
-      ]
-    },
-    screen_click: {
-      cat: "mouse", label: "화면 위치 클릭", fields: [
-        { key: "x", label: "X", type: "number", min: 0 },
-        { key: "y", label: "Y", type: "number", min: 0 },
-        { key: "button", label: "클릭", type: "select", options: [["left", "좌클릭"], ["double", "더블클릭"], ["right", "우클릭"], ["middle", "휠클릭"]] },
-        { key: "__pick", type: "pick" }
-      ]
-    },
-    type_text: {
-      cat: "keyboard", label: "키보드 입력 (텍스트)", fields: [
-        { key: "text", label: "입력할 글자", ph: "예: 홍길동", wide: true },
-        { key: "secretRef", label: "비밀번호 이름", ph: "예: kb_account_pw", list: "secretNames" },
-        { key: "intervalMs", label: "글자 간격(ms)", type: "number", min: 0, max: 1000 }
-      ]
-    },
-    key_press: {
-      cat: "keyboard", label: "특수키 · 단축키", fields: [
-        { key: "keys", label: "키", ph: "Enter / Tab / Ctrl+S / Alt+F4", wide: true }
-      ]
-    },
-    open_url: {
-      cat: "web", label: "현재 브라우저에서 주소 열기", fields: [
-        { key: "url", label: "주소", ph: "https://obank.kbstar.com", wide: true },
-        { key: "mode", label: "여는 곳", type: "select", options: [["current", "지금 쓰는 크롬/엣지"], ["default", "기본 브라우저"]] },
-        { key: "keepCurrentPage", label: "같은 사이트 탭 재사용(세션 유지)", type: "check" }
-      ]
-    },
-    download_url: {
-      cat: "web", label: "파일 직접 다운로드", fields: [
-        { key: "url", label: "파일 주소", ph: "https://.../report.xlsx", wide: true },
-        { key: "filename", label: "저장 이름", ph: "(비우면 원래 이름)" },
-        { key: "dir", label: "저장 폴더", ph: "(비우면 작업 폴더)" }
-      ]
-    },
-    browser_bookmark: {
-      cat: "browser", label: "북마크 실행 (이름으로)", fields: [
-        { key: "title", label: "북마크 이름", ph: "예: 카카오 상담 백업", list: "bookmarkTitles", wide: true },
-        { key: "url", label: "실행할 페이지", ph: "(비우면 지금 보고 있는 탭)" },
-        { key: "waitDoneMs", label: "완료 대기(ms)", type: "number", min: 0, max: 900000 }
-      ]
-    },
-    browser_steps: {
-      cat: "browser", label: "현재 브라우저 단계 (녹화)", fields: [
-        { key: "startUrl", label: "시작 주소", ph: "(비우면 작업 시작 URL)" },
-        { key: "keepCurrentPage", label: "같은 사이트 탭에서 주소 이동 없이(은행)", type: "check" },
-        { key: "timeoutSeconds", label: "제한(초)", type: "number", min: 10, max: 7200 },
-        { key: "__record", type: "record" }
-      ]
-    },
-    wait_for_login: {
-      cat: "browser", label: "로그인 대기 (직접 인증)", fields: [
-        { key: "timeoutMin", label: "최대 대기(분)", type: "number", min: 1, max: 60 },
-        { key: "selector", label: "완료 요소 선택자", ph: "(선택) #gnb .user-name" },
-        { key: "url", label: "로그인 완료 URL 조각", ph: "(선택) /main.do" }
-      ]
-    },
-    wait: {
-      cat: "wait", label: "대기", fields: [{ key: "ms", label: "대기(밀리초)", type: "number", min: 0, max: 600000 }]
-    },
-    /* 녹화로 들어오는 기존 웹 단계 */
-    click: { cat: "browser", label: "클릭 (녹화)", fields: [{ key: "selector", label: "선택자", wide: true }, { key: "pauseAfterMs", label: "후 대기(ms)", type: "number" }] },
-    fill: { cat: "browser", label: "입력 (녹화)", fields: [{ key: "selector", label: "선택자", wide: true }, { key: "value", label: "값" }, { key: "secret", label: "값 가리기", type: "check" }] },
-    press: { cat: "browser", label: "키 (녹화)", fields: [{ key: "selector", label: "선택자" }, { key: "key", label: "키" }] },
-    select: { cat: "browser", label: "선택 (녹화)", fields: [{ key: "selector", label: "선택자" }, { key: "value", label: "값" }] },
-    goto: { cat: "browser", label: "페이지 이동 (녹화)", fields: [{ key: "url", label: "주소", wide: true }] },
-    waitFor: { cat: "browser", label: "요소 기다리기 (녹화)", fields: [{ key: "selector", label: "선택자", wide: true }, { key: "timeoutMs", label: "제한(ms)", type: "number" }] },
-    scroll: { cat: "browser", label: "스크롤 (녹화)", fields: [{ key: "selector", label: "선택자" }, { key: "amount", label: "픽셀", type: "number" }] },
-    screenshot: { cat: "browser", label: "화면 캡처 (녹화)", fields: [] }
-  };
+const S = {
+  data: null,
+  editingId: null,
+  editor: null,
+  windows: [],
+  polling: false,
+  picking: false,
+  toastTimer: null,
+};
 
-  const CATEGORIES = [
-    { id: "app", name: "🖥 프로그램 실행", types: ["launch_app"] },
-    { id: "mouse", name: "🖱️ 화면 위치 클릭", types: ["screen_click"] },
-    { id: "keyboard", name: "⌨️ 키보드 입력", types: ["type_text", "key_press"] },
-    { id: "web", name: "🌐 웹 열기 / 파일 다운로드", types: ["open_url", "download_url"] },
-    { id: "browser", name: "🧩 현재 브라우저 작업 (확장)", types: ["browser_bookmark", "browser_steps", "wait_for_login", "click", "fill", "press", "select", "goto", "waitFor", "scroll"] },
-    { id: "wait", name: "⏳ 대기", types: ["wait"] }
-  ];
+/* ------------------------------------------------------------ helpers */
+function esc(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function clone(obj) { return JSON.parse(JSON.stringify(obj)); }
+function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+function basename(path) { return String(path || '').split(/[\\/]/).pop() || ''; }
+function hostOf(url) {
+  try { return new URL(url).host.replace(/^www\./, ''); } catch (_e) { return String(url || ''); }
+}
+function secondsText(ms) {
+  const value = (Number(ms) || 0) / 1000;
+  return `${Number.isInteger(value) ? value : value.toFixed(1)}초`;
+}
+function minutesText(sec) {
+  const value = (Number(sec) || 0) / 60;
+  return `${Number.isInteger(value) ? value : value.toFixed(1)}분`;
+}
+function timeAgo(iso) {
+  if (!iso) return '-';
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return '-';
+  const diff = Math.max(0, Date.now() - then) / 1000;
+  if (diff < 30) return '방금';
+  if (diff < 3600) return `${Math.floor(diff / 60)}분 전`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}시간 전`;
+  return `${Math.floor(diff / 86400)}일 전`;
+}
+function clockOf(iso) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return `${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+function toast(message, kind = '') {
+  const el = $('#toast');
+  el.textContent = message;
+  el.className = `toast ${kind}`.trim();
+  clearTimeout(S.toastTimer);
+  S.toastTimer = setTimeout(() => el.classList.add('hidden'), 3600);
+}
 
-  let STATE = null;
-  let editing = null;
-  let steps = [];
-  let mode = "steps";
-  let recordPoll = null;
-  let recordTarget = null;
-  let secrets = [];
-  let bookmarks = [];
-
-  /* ------------------------------------------------------------------ utils */
-  function esc(value) {
-    return String(value == null ? "" : value).replace(/[&<>"']/g, (ch) => ({
-      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
-    }[ch]));
+async function api(path, options = {}) {
+  const opts = { method: options.method || 'GET', headers: { 'X-Wony-Token': token } };
+  if (options.body !== undefined) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(options.body);
   }
-
-  function toast(message, isError) {
-    const el = $("#toast");
-    el.textContent = message;
-    el.classList.remove("hidden");
-    el.classList.toggle("error", !!isError);
-    clearTimeout(toast._t);
-    toast._t = setTimeout(() => el.classList.add("hidden"), 4200);
+  if (options.raw !== undefined) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = options.raw;
   }
+  const res = await fetch(path, opts);
+  let data = {};
+  try { data = await res.json(); } catch (_e) { data = {}; }
+  if (res.status === 401) {
+    toast('대시보드를 새로 열어 주세요. (보안 토큰 만료)', 'err');
+    throw new Error('unauthorized');
+  }
+  if (!res.ok) {
+    const message = data.message || `요청이 실패했습니다 (${res.status})`;
+    if (!data.ok) throw new Error(message);
+  }
+  return data;
+}
 
-  async function api(path, opts) {
-    opts = opts || {};
-    const headers = { "X-Wony-Token": CFG.token };
-    let body;
-    if (opts.raw != null) {
-      headers["Content-Type"] = "application/json";
-      body = opts.raw;
-    } else if (opts.body) {
-      headers["Content-Type"] = "application/json";
-      body = JSON.stringify(opts.body);
+function stepSummary(step) {
+  switch (step.type) {
+    case 'open_url': return step.url ? hostOf(step.url) : '주소를 적어 주세요';
+    case 'focus_window': return step.window ? `${step.window}${step.maximize ? ' · 최대화' : ''}` : '창을 골라 주세요';
+    case 'screen_click': return (Number(step.x) || 0) === 0 && (Number(step.y) || 0) === 0
+      ? '위치를 찍어 주세요' : `(${step.x}, ${step.y})`;
+    case 'type_text': {
+      if (step.secretRef) return `🔒 ${step.secretRef}`;
+      const text = String(step.text || '');
+      return text ? (text.length > 18 ? text.slice(0, 18) + '…' : text) : '글자를 적어 주세요';
     }
-    const res = await fetch(path, { method: opts.method || "GET", headers, body, cache: "no-store" });
-    let data = null;
-    try { data = await res.json(); } catch (e) { data = { ok: false, message: "서버 응답을 읽지 못했습니다." }; }
-    if (!res.ok) {
-      const err = new Error((data && data.message) || ("HTTP " + res.status));
-      err.data = data;
-      throw err;
+    case 'key_press': return step.keys || 'Enter';
+    case 'wait': return secondsText(step.ms);
+    case 'pause': return '계속하기를 기다림';
+    case 'launch_app': return basename(step.path) || '프로그램을 골라 주세요';
+    case 'download_url': return step.filename || hostOf(step.url);
+    default: return META[step.type]?.label || step.type;
+  }
+}
+
+function statusIcon(status) {
+  if (status === 'success') return '<span class="dot-ok">●</span>';
+  if (status === 'error') return '<span class="dot-fail">●</span>';
+  if (status === 'stopped') return '<span class="dot-stop">●</span>';
+  return '<span>○</span>';
+}
+
+/* ------------------------------------------------------------ boot */
+document.addEventListener('DOMContentLoaded', init);
+
+async function init() {
+  bindStatic();
+  await refresh(true);
+  setInterval(refresh, 2000);
+}
+
+function bindStatic() {
+  $('#btnNew').onclick = () => openEditor(null);
+  $('#btnNew2').onclick = () => openEditor(null);
+  $('#btnNew3').onclick = () => openEditor(null);
+  $('#btnHow').onclick = () => openModal('howModal');
+  $('#btnHow2').onclick = () => openModal('howModal');
+  $('#btnSettings').onclick = openSettings;
+  $('#btnQuit').onclick = quitApp;
+  $('#btnRefresh').onclick = () => refresh(true);
+  $('#btnStop').onclick = stopRun;
+  $('#btnContinue').onclick = continueRun;
+  $('#btnExport').onclick = exportTasks;
+  $('#importFile').onchange = importTasks;
+  $('#btnSaveTask').onclick = saveTask;
+  $('#btnDeleteTask').onclick = deleteEditingTask;
+  $('#btnSaveSettings').onclick = saveSettings;
+  $('#btnSaveSecret').onclick = saveSecret;
+
+  document.addEventListener('click', (event) => {
+    if (!event.target.closest('.task')) {
+      $$('.menu').forEach((menu) => menu.remove());
     }
-    return data;
-  }
+    const closer = event.target.closest('[data-close]');
+    if (closer) closeModal(closer.dataset.close);
+    const opener = event.target.closest('[data-open]');
+    if (opener) openFolder(opener.dataset.open);
+    if (event.target.classList.contains('modal')) closeModal(event.target.id);
+  });
 
-  function fmtTime(isoText) {
-    if (!isoText) return "-";
-    const d = new Date(isoText);
-    if (isNaN(d)) return isoText;
-    const p = (n) => String(n).padStart(2, "0");
-    return `${d.getMonth() + 1}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-  }
-
-  function statusBadge(status) {
-    const meta = STATUS[status] || { label: status || "-", cls: "gray" };
-    return `<span class="badge ${meta.cls}">${esc(meta.label)}</span>`;
-  }
-
-  function openModal(id) { $("#" + id).classList.remove("hidden"); }
-  function closeModal(id) { $("#" + id).classList.add("hidden"); }
-
-  /* ------------------------------------------------------------------ state poll */
-  async function refresh() {
+  $('#exampleBar').addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-template]');
+    if (!button) return;
+    button.disabled = true;
     try {
-      STATE = await api("/api/state");
-      render();
-    } catch (err) {
-      const chip = $("#statusChip");
-      chip.textContent = "연결 끊김";
-      chip.className = "chip off";
-      console.error(err);
-    }
-  }
-
-  function render() {
-    if (!STATE) return;
-    const st = STATE;
-    $("#version").textContent = st.version;
-
-    const chip = $("#statusChip");
-    if (st.engine.busy) {
-      chip.textContent = "실행 중";
-      chip.className = "chip busy";
-    } else {
-      chip.textContent = "대기 중";
-      chip.className = "chip";
-    }
-    const bridge = st.bridge || {};
-    const bchip = $("#bridgeChip");
-    if (!bridge.enabledSetting) {
-      bchip.textContent = "확장 연결 꺼짐";
-      bchip.className = "chip off";
-    } else if (bridge.extensionConnected) {
-      bchip.textContent = "확장 연결됨";
-      bchip.className = "chip bridge on";
-      bchip.title = `${bridge.address} · ${(bridge.extension && bridge.extension.version) || ""}`;
-    } else {
-      bchip.textContent = "확장 대기";
-      bchip.className = "chip bridge";
-      bchip.title = (bridge.address || "") + " — 크롬/엣지에서 WonyAutoExtension 을 켜세요.";
-    }
-
-    renderBanner(st);
-    renderNow(st);
-    renderTasks(st);
-    renderRuns(st);
-    $("#dataDir").textContent = st.dataDir;
-    $("#taskSummary").textContent = `${st.tasks.length}개 작업 · 사용 중 ${st.tasks.filter((t) => t.enabled).length}개`;
-  }
-
-  function renderBanner(st) {
-    const el = $("#banner");
-    const browser = st.browser || {};
-    if (browser.available === false) {
-      el.className = "banner error";
-      el.innerHTML = "⚠️ 새 창 실행용 브라우저를 찾지 못했습니다. Microsoft Edge 또는 Google Chrome 설치를 확인해 주세요.<br><span class='hint'>" +
-        esc(browser.error || "") + "</span>";
-      return;
-    }
-    const bridge = st.bridge || {};
-    if (bridge.enabledSetting && !bridge.extensionConnected) {
-      el.className = "banner info";
-      el.innerHTML = "🧩 브라우저 확장(WonyAutoExtension)이 아직 연결되지 않았습니다. 크롬·엣지에서 확장을 켜고, 확장 옵션의 <b>PC 프로그램 연결</b> 포트를 " +
-        esc(String(bridge.configuredPort || 17891)) + " 로 맞춰 주세요. 확장 없이도 ‘새 창’ 방식(기존 웹 단계)은 동작합니다.";
-      return;
-    }
-    el.className = "banner hidden";
-  }
-
-  function renderNow(st) {
-    const title = $("#nowTitle");
-    const sub = $("#nowSub");
-    const actions = $("#nowActions");
-    const logBox = $("#runLogBox");
-    const current = st.engine.current;
-
-    if (current) {
-      title.textContent = `▶ ${current.name} 실행 중`;
-      const waitMatch = (current.progress || "").indexOf("로그인 대기") >= 0;
-      sub.textContent = current.progress || "진행 중…";
-      actions.innerHTML =
-        (waitMatch ? '<button class="btn tiny accent" id="btnLoginContinue">로그인 완료 · 계속</button>' : "") +
-        '<button class="btn tiny danger" id="btnStop">중지</button>';
-      const btnStop = $("#btnStop");
-      if (btnStop) btnStop.onclick = () => api("/api/stop", { method: "POST" }).then((r) => toast(r.message));
-      const btnLogin = $("#btnLoginContinue");
-      if (btnLogin) btnLogin.onclick = () => api("/api/login/continue", { method: "POST" }).then((r) => toast(r.message));
-      logBox.classList.remove("hidden");
-      const rows = (current && st.engine.currentLogs) || [];
-      $("#runLog").innerHTML = rows.map((r) => `[${esc(r.t)}] ${esc(r.m)}`).join("\n");
-      logBox.scrollTop = logBox.scrollHeight;
-    } else {
-      logBox.classList.add("hidden");
-      const upcoming = st.tasks
-        .filter((t) => t.enabled && t.nextRun)
-        .sort((a, b) => (a.nextRun < b.nextRun ? -1 : 1))[0];
-      if (upcoming) {
-        title.textContent = "대기 중";
-        sub.textContent = `다음 예약: ${upcoming.name} · ${upcoming.nextRunText}`;
-      } else if (!st.tasks.length) {
-        title.textContent = "아직 작업이 없습니다";
-        sub.textContent = "🧩 템플릿으로 시작하거나 [+ 새 작업] 으로 첫 작업을 만들어 보세요.";
+      const res = await api(`/api/templates/${button.dataset.template}`, { method: 'POST' });
+      if (res.ok && res.task) {
+        await refresh(true);
+        openEditor(res.task);
+        toast('예시를 만들었습니다. [🎯 위치 찍기]만 눌러 주세요.', 'ok');
       } else {
-        title.textContent = "대기 중";
-        sub.textContent = "예약이 꺼져 있거나 수동 실행만 하는 작업입니다.";
+        toast(res.message || '예시를 만들지 못했습니다.', 'err');
       }
-      actions.innerHTML = '<button class="btn tiny ghost" id="btnNowNew">+ 새 작업</button>';
-      const b = $("#btnNowNew");
-      if (b) b.onclick = () => openTask(null);
+    } catch (err) { toast(err.message, 'err'); }
+    finally { button.disabled = false; }
+  });
+
+  $('#taskList').addEventListener('click', onTaskClick);
+  $('#taskList').addEventListener('change', onTaskToggle);
+  $$('.palette-btn').forEach((button) => {
+    button.onclick = () => {
+      if (!S.editor) return;
+      S.editor.steps.push(newStep(button.dataset.add));
+      renderSteps();
+      const cards = $$('.step');
+      const last = cards[cards.length - 1];
+      if (last) last.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    };
+  });
+  $('#stepList').addEventListener('click', onStepClick);
+  $('#stepList').addEventListener('input', onStepInput);
+  $('#stepList').addEventListener('change', onStepInput);
+  $('#scheduleTypes').addEventListener('click', onScheduleType);
+  $('#scheduleDetail').addEventListener('input', onScheduleDetail);
+  $('#scheduleDetail').addEventListener('click', onScheduleDetailClick);
+  $('#fName').addEventListener('input', () => { if (S.editor) S.editor.name = $('#fName').value; });
+  $('#fNote').addEventListener('input', () => { if (S.editor) S.editor.note = $('#fNote').value; });
+  $('#fTimeout').addEventListener('input', () => {
+    if (S.editor) S.editor.timeoutSeconds = Math.max(60, Math.round((Number($('#fTimeout').value) || 10) * 60));
+  });
+  $('#sAutostart').addEventListener('change', () => {});
+  $('#sMinimize').addEventListener('change', () => {});
+}
+
+/* ------------------------------------------------------------ refresh */
+async function refresh(full = false) {
+  if (S.polling) return;
+  S.polling = true;
+  try {
+    const data = await api('/api/state');
+    if (data.ok) {
+      S.data = data;
+      renderStatus();
+      renderTasks();
+      renderRuns();
+      renderPause();
+      renderRunCard();
+      if (full) {
+        $('#dataDir').textContent = data.dataDir || '-';
+        $('#version').textContent = data.version || version;
+      }
+      if ($('#settingsModal').classList.contains('hidden') === false) {
+        renderSecrets();
+      }
     }
+  } catch (err) {
+    if (err.message !== 'unauthorized') console.warn(err);
+  } finally {
+    S.polling = false;
   }
+}
 
-  function stepTypeBadge(task) {
-    const counts = {};
-    for (const s of task.steps || []) {
-      const def = STEP_DEFS[s.type] || { cat: "browser", label: s.type };
-      counts[def.cat] = (counts[def.cat] || 0) + 1;
-    }
-    const names = { app: "프로그램", mouse: "클릭", keyboard: "키보드", web: "웹", browser: "브라우저", wait: "대기" };
-    return Object.keys(counts).map((k) => `${names[k] || k} ${counts[k]}`).join(" · ");
+function renderStatus() {
+  const pill = $('#statusPill');
+  const text = $('#statusText');
+  const engine = S.data?.engine || {};
+  pill.classList.remove('busy', 'paused');
+  if (engine.pause?.active) {
+    pill.classList.add('paused');
+    text.textContent = '잠깐 멈춤';
+  } else if (engine.current) {
+    pill.classList.add('busy');
+    text.textContent = '실행 중';
+  } else {
+    text.textContent = '준비됨';
   }
+}
 
-  function renderTasks(st) {
-    const list = $("#taskList");
-    if (!st.tasks.length) {
-      list.innerHTML = '<div class="empty">아직 작업이 없습니다.<br>🧩 템플릿에서 KB국민은행 조회·카카오 백업으로 시작해 보세요.</div>';
-      return;
-    }
-    list.innerHTML = st.tasks.map((task) => {
-      const last = task.lastRun;
-      const loginFlag = task.waitForLogin || (task.steps || []).some((s) => s.type === "wait_for_login");
-      const badges = [
-        `<span class="badge blue">${esc(task.scheduleText)}</span>`,
-        `<span class="badge gray">${esc(MODE_LABEL[task.mode] || task.mode)}</span>`
-      ];
-      if (loginFlag) badges.push('<span class="badge violet">로그인 대기</span>');
-      if (task.steps && task.steps.length) badges.push(`<span class="badge green">${esc(stepTypeBadge(task))}</span>`);
-      const dlCount = ((last && last.downloads) || []).length;
-      if (dlCount) badges.push(`<span class="badge amber">저장 파일 ${dlCount}</span>`);
+function renderPause() {
+  const pause = S.data?.engine?.pause;
+  const bar = $('#pauseBar');
+  if (pause?.active) {
+    bar.classList.remove('hidden');
+    let message = pause.message || '직접 할 일을 마친 뒤 [계속하기]를 눌러 주세요.';
+    if (pause.remainingSec) message += ` (${minutesText(pause.remainingSec)} 남음)`;
+    $('#pauseMessage').textContent = message;
+  } else {
+    bar.classList.add('hidden');
+  }
+}
 
-      const lastLine = last
-        ? `${fmtTime(last.at)} ${statusBadge(last.status)} <b>${esc(last.durationText || "")}</b> · ${esc(last.message || "")}`
-        : "아직 실행 기록이 없습니다.";
+function renderRunCard() {
+  const current = S.data?.engine?.current;
+  const card = $('#runCard');
+  if (!current) { card.classList.add('hidden'); return; }
+  card.classList.remove('hidden');
+  $('#runTitle').textContent = `'${current.name}' 실행 중`;
+  const stepInfo = current.stepIndex && current.total ? ` · ${current.stepIndex}/${current.total}단계` : '';
+  $('#runProgress').textContent = (current.progress || '준비 중…') + stepInfo;
+  const logs = (S.data?.engine?.currentLogs || []).slice(-8).map((row) => `${row.t}  ${row.m}`).join('\n');
+  const logBox = $('#runLog');
+  logBox.textContent = logs;
+  logBox.scrollTop = logBox.scrollHeight;
+}
 
-      return `
-      <article class="task ${task.enabled ? "" : "disabled"} ${task.running ? "running" : ""}" data-id="${esc(task.id)}">
-        <div class="task-head">
-          <div>
-            <div class="task-title">${esc(task.name)}</div>
-            ${task.note ? `<div class="task-note">${esc(task.note)}</div>` : ""}
+function renderTasks() {
+  const tasks = S.data?.tasks || [];
+  const list = $('#taskList');
+  $('#emptyTasks').classList.toggle('hidden', tasks.length > 0);
+  $('#taskSummary').textContent = tasks.length
+    ? `${tasks.length}개 작업 · 예약된 작업은 트레이에서 계속 실행됩니다.`
+    : '아직 만든 작업이 없습니다.';
+  list.innerHTML = tasks.map((task, index) => {
+    const steps = (task.steps || []).filter((step) => step.enabled !== false);
+    const mini = steps.slice(0, 4).map((step) => `<span class="mini-step">${META[step.type]?.icon || '•'} ${esc(META[step.type]?.label || step.type)}</span>`).join('');
+    const more = steps.length > 4 ? `<span class="mini-step">+${steps.length - 4}</span>` : '';
+    const last = task.lastRun
+      ? `${statusIcon(task.lastRun.status)} ${lastText(task.lastRun)} · ${timeAgo(task.lastRun.at)}`
+      : '아직 실행한 적이 없습니다';
+    const note = task.note ? `<p class="task-note">${esc(task.note)}</p>` : '';
+    return `
+      <article class="task ${task.enabled ? '' : 'off'} ${task.running ? 'running' : ''}" data-id="${esc(task.id)}">
+        <div class="task-top">
+          <div class="task-icon">${steps[0] ? (META[steps[0].type]?.icon || '🤖') : '🤖'}</div>
+          <div class="task-title">
+            <h3 title="${esc(task.name)}">${esc(task.name)}</h3>
+            <p class="task-schedule">${esc(task.scheduleText)}${task.nextRunText && task.nextRunText !== '-' ? ` · <b>다음 ${esc(task.nextRunText)}</b>` : ''}</p>
           </div>
-          <label class="switch" title="사용/중지">
-            <input type="checkbox" data-act="toggle" ${task.enabled ? "checked" : ""}>
+          <label class="switch" title="켜기/끄기">
+            <input type="checkbox" data-act="toggle" ${task.enabled ? 'checked' : ''}>
             <span></span>
           </label>
         </div>
-        <div class="task-meta">${badges.join("")}</div>
-        <div class="task-last">${lastLine}</div>
-        <div class="task-last">다음 예약: <b>${esc(task.nextRunText || "수동만")}</b></div>
+        ${note}
+        <div class="task-steps">${mini}${more}</div>
         <div class="task-actions">
-          <button class="btn tiny primary" data-act="run">▶ 지금 실행</button>
-          <button class="btn tiny" data-act="edit">수정</button>
-          <button class="btn tiny" data-act="folder">📂 저장 폴더</button>
-          <button class="btn tiny" data-act="dup">복제</button>
-          <button class="btn tiny danger" data-act="del">삭제</button>
+          <button class="btn primary run" data-act="run">▶ 지금 실행</button>
+          <button class="btn ghost" data-act="edit">편집</button>
+          <button class="btn ghost" data-act="menu">⋯</button>
+        </div>
+        <div class="task-last">${last}</div>
+        <div class="menu hidden">
+          <button data-act="duplicate">📋 복사하기</button>
+          <button data-act="move-up" ${index === 0 ? 'disabled' : ''}>↑ 위로</button>
+          <button data-act="move-down" ${index === tasks.length - 1 ? 'disabled' : ''}>↓ 아래로</button>
+          <button class="danger" data-act="del">🗑 삭제</button>
         </div>
       </article>`;
-    }).join("");
+  }).join('');
+}
+
+function lastText(run) {
+  if (run.status === 'success') return '성공';
+  if (run.status === 'error') return '실패';
+  if (run.status === 'stopped') return '중지됨';
+  return run.status || '';
+}
+
+function renderRuns() {
+  const runs = (S.data?.runs || []).slice(0, 12);
+  const box = $('#runs');
+  if (!runs.length) {
+    box.innerHTML = '<div class="run-empty">아직 실행 기록이 없습니다. [▶ 지금 실행]을 눌러 보세요.</div>';
+    return;
   }
+  box.innerHTML = runs.map((run) => {
+    const icon = run.status === 'success' ? '✅' : run.status === 'error' ? '❌' : '⏹';
+    return `<div class="run-row" title="${esc(run.message || '')}">
+      <span class="run-status">${icon}</span>
+      <span class="run-name">${esc(run.name || '작업')}</span>
+      <span class="run-msg">${esc(run.message || '')}</span>
+      <span class="run-meta">${esc(run.durationText || `${run.durationSec || 0}초`)} · ${timeAgo(run.ts)}</span>
+    </div>`;
+  }).join('');
+}
 
-  function renderRuns(st) {
-    const rows = st.runs || [];
-    if (!rows.length) {
-      $("#runs").innerHTML = '<p class="muted">실행 기록이 아직 없습니다.</p>';
-      return;
-    }
-    $("#runs").innerHTML = rows.map((run, i) => `
-      <div class="run-row" data-run="${i}">
-        <span class="muted">${fmtTime(run.ts)}</span>
-        <span class="run-name">${esc(run.name || "-")}<span class="run-msg"> · ${esc(run.message || "")}</span></span>
-        ${statusBadge(run.status)}
-        <span class="muted run-dur">${esc(run.durationSec != null ? run.durationSec + "초" : "")}</span>
-      </div>`).join("");
+/* ------------------------------------------------------------ task actions */
+async function onTaskClick(event) {
+  const button = event.target.closest('[data-act]');
+  if (!button) return;
+  const card = button.closest('.task');
+  const task = (S.data?.tasks || []).find((item) => item.id === card?.dataset.id);
+  if (!task) return;
+  const act = button.dataset.act;
+
+  if (act === 'menu') {
+    const menu = card.querySelector('.menu');
+    const wasHidden = menu.classList.contains('hidden');
+    $$('.menu').forEach((item) => item.classList.add('hidden'));
+    menu.classList.toggle('hidden', !wasHidden);
+    event.stopPropagation();
+    return;
   }
-
-  /* ------------------------------------------------------------------ task list actions */
-  $("#taskList").addEventListener("click", async (ev) => {
-    const card = ev.target.closest(".task");
-    if (!card) return;
-    const id = card.dataset.id;
-    const act = ev.target.dataset.act;
-    if (!act) return;
-    try {
-      if (act === "run") {
-        const r = await api(`/api/tasks/${id}/run`, { method: "POST" });
-        toast(r.message || "실행을 시작했습니다.");
-        refresh();
-      } else if (act === "edit") {
-        const task = STATE.tasks.find((t) => t.id === id);
-        if (task) openTask(task);
-      } else if (act === "toggle") {
-        await api(`/api/tasks/${id}/toggle`, { method: "POST" });
-        refresh();
-      } else if (act === "dup") {
-        await api(`/api/tasks/${id}/duplicate`, { method: "POST" });
-        toast("작업을 복제했습니다. (사용 안 함 상태)");
-        refresh();
-      } else if (act === "del") {
-        if (!confirm("이 작업을 삭제할까요? 되돌릴 수 없습니다.")) return;
-        await api(`/api/tasks/${id}`, { method: "DELETE" });
-        toast("삭제했습니다.");
-        refresh();
-      } else if (act === "folder") {
-        const r = await api("/api/open-folder", { method: "POST", body: { taskId: id } });
-        if (!r.ok) toast(r.message || "폴더를 열지 못했습니다.", true);
-      }
-    } catch (err) {
-      toast(err.message, true);
-    }
-  });
-
-  $("#runs").addEventListener("click", (ev) => {
-    const row = ev.target.closest(".run-row");
-    if (!row) return;
-    const run = STATE.runs[Number(row.dataset.run)];
-    if (run) showRunDetail(run);
-  });
-
-  function showRunDetail(run) {
-    $("#runModalTitle").textContent = `${run.name || "실행"} · ${fmtTime(run.ts)}`;
-    const task = STATE.tasks.find((t) => t.id === run.taskId);
-    const downloads = (run.downloads || (task && task.lastRun && task.lastRun.downloads) || []);
-    const logs = (task && task.lastRun && task.lastRun.logs) || [];
-    const html = [];
-    html.push(`<div class="detail-block"><h3>상태</h3><div>${statusBadge(run.status)} <b>${esc(run.message || "")}</b></div>` +
-      `<div class="muted">${fmtTime(run.ts)} · ${esc(run.trigger === "schedule" ? "예약 실행" : "수동 실행")} · ${esc(String(run.durationSec || 0))}초</div></div>`);
-    if (run.detail) html.push(`<div class="detail-block"><h3>상세</h3><pre class="detail-pre">${esc(run.detail)}</pre></div>`);
-    if (downloads.length) {
-      html.push('<div class="detail-block"><h3>저장된 파일</h3><div class="file-list">' +
-        downloads.map((p) => `<span>${esc(p)}</span>`).join("") + "</div>" +
-        (task ? `<button class="btn tiny" id="btnOpenDl">📂 저장 폴더 열기</button>` : "") + "</div>");
-    }
-    if (logs.length) {
-      html.push(`<div class="detail-block"><h3>진행 로그</h3><pre class="detail-pre">${esc(logs.map((l) => `[${l.t}] ${l.m}`).join("\n"))}</pre></div>`);
-    }
-    if (run.screenshot) html.push(`<div class="detail-block"><h3>화면 캡처</h3><div class="muted">${esc(run.screenshot)}</div></div>`);
-    $("#runModalBody").innerHTML = html.join("");
-    const openBtn = $("#btnOpenDl");
-    if (openBtn && task) {
-      openBtn.onclick = () => api("/api/open-folder", { method: "POST", body: { taskId: task.id } });
-    }
-    openModal("runModal");
-  }
-
-  /* ------------------------------------------------------------------ task editor */
-  function openTask(task) {
-    editing = task ? JSON.parse(JSON.stringify(task)) : null;
-    steps = task ? JSON.parse(JSON.stringify(task.steps || [])) : [];
-    $("#taskModalTitle").textContent = task ? "작업 수정" : "새 작업";
-    $("#fName").value = task ? task.name : "";
-    $("#fUrl").value = task ? task.startUrl : "";
-    $("#fNote").value = task ? task.note || "" : "";
-    $("#fScript").value = task ? task.script || "" : "";
-    $("#fWaitFor").value = task ? task.waitFor || "" : "";
-    $("#fSettle").value = task ? task.settleSeconds : 20;
-    $("#fWindow").value = task ? task.windowMode : "visible";
-    $("#fTimeout").value = task ? task.timeoutSeconds : 600;
-    $("#fDownloadDir").value = task ? task.downloadDir || "" : "";
-    $("#fEnabled").checked = task ? !!task.enabled : true;
-    const sc = (task && task.schedule) || { type: "manual", time: "09:00" };
-    $("#fScheduleType").value = sc.type || "manual";
-    $("#fScheduleTime").value = sc.time || "09:00";
-    $("#fScheduleDay").value = sc.day || 1;
-    $$("#fDays input").forEach((box) => {
-      box.checked = (sc.days || [0, 1, 2, 3, 4]).map(Number).indexOf(Number(box.value)) >= 0;
-    });
-    $("#btnDeleteTask").classList.toggle("hidden", !task);
-    setMode((task && task.mode) || "steps");
-    toggleScheduleFields();
-    renderSteps();
-    openModal("taskModal");
-  }
-
-  function setMode(next) {
-    mode = next;
-    $$(".seg-btn[data-mode]").forEach((btn) => btn.classList.toggle("active", btn.dataset.mode === next));
-    $("#stepsPane").classList.toggle("hidden", next !== "steps");
-    $("#scriptPane").classList.toggle("hidden", next !== "script");
-    $("#modeHint").textContent = next === "steps"
-      ? "분류별 단계를 순서대로 실행합니다. 브라우저 단계는 지금 쓰는 크롬/엣지 탭에서 실행됩니다."
-      : "북마클릿 코드나 자바스크립트를 새 창에서 실행합니다. 카카오 상담 백업처럼 완료 결과를 남기는 코드에 좋습니다.";
-  }
-
-  $$(".seg-btn[data-mode]").forEach((btn) => {
-    btn.addEventListener("click", () => setMode(btn.dataset.mode));
-  });
-
-  function toggleScheduleFields() {
-    const type = $("#fScheduleType").value;
-    $("#scheduleTimeField").classList.toggle("hidden", type === "manual");
-    $("#scheduleDaysField").classList.toggle("hidden", type !== "weekly");
-    $("#scheduleDayField").classList.toggle("hidden", type !== "monthly");
-  }
-  $("#fScheduleType").addEventListener("change", toggleScheduleFields);
-
-  /* ------------------------------------------------------------------ step builder */
-  function fillCategorySelect() {
-    const cat = $("#addCategory");
-    if (!cat) return;
-    cat.innerHTML = CATEGORIES.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
-    fillTypeSelect();
-  }
-
-  function fillTypeSelect() {
-    const catId = $("#addCategory").value;
-    const category = CATEGORIES.find((c) => c.id === catId) || CATEGORIES[0];
-    $("#addType").innerHTML = category.types
-      .map((type) => `<option value="${type}">${esc((STEP_DEFS[type] || {}).label || type)}</option>`)
-      .join("");
-  }
-
-  $("#addCategory").addEventListener("change", fillTypeSelect);
-
-  function defaultValue(key, type) {
-    if (key === "waitSeconds") return 20;
-    if (key === "intervalMs") return 12;
-    if (key === "waitDoneMs") return 0;
-    if (key === "timeoutSeconds") return 600;
-    if (key === "timeoutMin") return 10;
-    if (key === "ms") return 2000;
-    if (key === "amount") return 600;
-    if (key === "x" || key === "y") return 0;
-    if (key === "keys") return "Enter";
-    if (key === "button" || key === "mode") return type === "mode" ? "current" : "left";
-    if (key === "keepCurrentPage") return true;
-    return "";
-  }
-
-  function blankStep(type) {
-    const step = { type, description: (STEP_DEFS[type] || {}).label || type, enabled: true };
-    for (const field of (STEP_DEFS[type] || {}).fields || []) {
-      if (field.key.startsWith("__")) continue;
-      step[field.key] = defaultValue(field.key, field.type);
-    }
-    if (type === "browser_steps") step.steps = [];
-    if (type === "wait_for_login") step.timeoutMs = 600000;
-    if (type === "open_url") step.url = $("#fUrl").value.trim();
-    if (type === "browser_steps") step.startUrl = $("#fUrl").value.trim();
-    return step;
-  }
-
-  function fieldInput(step, index, field) {
-    const value = step[field.key] != null ? step[field.key] : defaultValue(field.key, field.type);
-    const attrs = `data-field="${esc(field.key)}" data-index="${index}"`;
-    if (field.type === "check") {
-      return `<label class="mini-check"><input type="checkbox" ${attrs} ${value ? "checked" : ""}> ${esc(field.label)}</label>`;
-    }
-    if (field.type === "select") {
-      return `<label class="mini-field"><span>${esc(field.label)}</span>
-        <select ${attrs}>${field.options.map(([v, l]) => `<option value="${esc(v)}" ${String(value) === String(v) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
-    }
-    if (field.type === "number") {
-      return `<label class="mini-field narrow"><span>${esc(field.label)}</span>
-        <input type="number" ${attrs} value="${esc(value)}" ${field.min != null ? `min="${field.min}"` : ""} ${field.max != null ? `max="${field.max}"` : ""}></label>`;
-    }
-    if (field.type === "pick") {
-      return `<button type="button" class="btn tiny accent pick" data-pick="${index}">🖱️ 마우스 위치 찍기 (3초)</button>`;
-    }
-    if (field.type === "record") {
-      return `<button type="button" class="btn tiny accent" data-record-step="${index}">🎬 녹화로 채우기</button>
-              <button type="button" class="btn tiny ghost" data-clear-step="${index}">비우기</button>`;
-    }
-    return `<label class="mini-field ${field.wide ? "wide" : ""}"><span>${esc(field.label)}</span>
-      <input type="text" ${attrs} value="${esc(value)}" placeholder="${esc(field.ph || "")}" ${field.list ? `list="${esc(field.list)}"` : ""} autocomplete="off"></label>`;
-  }
-
-  function subStepsSummary(step) {
-    const subs = step.steps || [];
-    if (!subs.length) return '<div class="sub-steps empty">녹화된 단계가 없습니다. [🎬 녹화로 채우기]를 누르세요.</div>';
-    return `<div class="sub-steps">${subs.map((s, i) => `<span class="sub-chip">${i + 1}. ${esc((STEP_DEFS[s.type] || {}).label || s.type)} ${esc(s.selector || s.url || s.title || "")}</span>`).join("")}</div>`;
-  }
-
-  function renderSteps() {
-    const box = $("#stepsList");
-    if (!steps.length) {
-      box.innerHTML = '<p class="muted" style="padding:8px 2px">단계가 없습니다. 위에서 분류를 고르고 [+ 단계 추가]를 누르거나, 아래 [🎬 녹화하기]로 기록하세요.</p>';
-      return;
-    }
-    box.innerHTML = steps.map((step, i) => {
-      const def = STEP_DEFS[step.type] || { label: step.type, cat: "browser", fields: [] };
-      const category = CATEGORIES.find((c) => c.id === def.cat) || CATEGORIES[4];
-      const fields = def.fields.filter((f) => f.type !== "record").map((f) => fieldInput(step, i, f)).join("");
-      const extra = step.type === "browser_steps" ? subStepsSummary(step) : "";
-      const recordBtn = (def.fields || []).some((f) => f.type === "record")
-        ? `<div class="step-extra">${fieldInput(step, i, { key: "__record", type: "record" })}</div>` : "";
-      const frameTag = (step.frameUrl || step.frameSelector) ? '<span class="frame-tag">iframe</span>' : "";
-      return `
-      <div class="step-card ${step.enabled === false ? "off" : ""}" data-index="${i}" data-type="${esc(step.type)}">
-        <div class="step-head">
-          <span class="step-num">${i + 1}</span>
-          <span class="step-cat">${esc(category.name)}</span>
-          <span class="step-kind">${esc(def.label)}</span>
-          ${frameTag}
-          <label class="mini-check"><input type="checkbox" data-field="enabled" data-index="${i}" ${step.enabled === false ? "" : "checked"}> 실행</label>
-          <span class="spacer"></span>
-          <button class="icon" data-move="up" data-index="${i}" title="위로">↑</button>
-          <button class="icon" data-move="down" data-index="${i}" title="아래로">↓</button>
-          <button class="icon" data-move="del" data-index="${i}" title="삭제">✕</button>
-        </div>
-        <div class="step-fields">${fields}${recordBtn}</div>
-        ${extra}
-      </div>`;
-    }).join("");
-  }
-
-  function collectStep(index) {
-    const row = $(`#stepsList .step-card[data-index="${index}"]`);
-    const prev = steps[index] ? JSON.parse(JSON.stringify(steps[index])) : {};
-    if (!row) return prev;
-    const out = { ...prev, type: row.dataset.type };
-    $$("[data-field]", row).forEach((input) => {
-      const key = input.dataset.field;
-      if (!key) return;
-      if (input.type === "checkbox") out[key] = input.checked;
-      else if (input.type === "number") out[key] = Number(input.value) || 0;
-      else out[key] = input.value;
-    });
-    if (out.type === "wait_for_login") {
-      const minutes = Number(out.timeoutMin) || 10;
-      out.timeoutMs = Math.min(3600000, Math.max(30000, minutes * 60000));
-    }
-    return out;
-  }
-
-  function collectSteps() {
-    const rows = $$("#stepsList .step-card");
-    return rows.map((row) => collectStep(Number(row.dataset.index)));
-  }
-
-  $("#btnAddStep").addEventListener("click", () => {
-    steps = collectSteps();
-    const type = $("#addType").value;
-    steps.push(blankStep(type));
-    renderSteps();
-  });
-
-  $("#stepsList").addEventListener("click", (ev) => {
-    const moveBtn = ev.target.closest("[data-move]");
-    if (moveBtn) {
-      const index = Number(moveBtn.dataset.index);
-      const action = moveBtn.dataset.move;
-      steps = collectSteps();
-      if (action === "del") steps.splice(index, 1);
-      else if (action === "up" && index > 0) [steps[index - 1], steps[index]] = [steps[index], steps[index - 1]];
-      else if (action === "down" && index < steps.length - 1) [steps[index + 1], steps[index]] = [steps[index], steps[index + 1]];
-      else return;
-      renderSteps();
-      return;
-    }
-    const pick = ev.target.closest("[data-pick]");
-    if (pick) { startPointerPick(Number(pick.dataset.pick), pick); return; }
-    const rec = ev.target.closest("[data-record-step]");
-    if (rec) { openRecord(Number(rec.dataset.recordStep)); return; }
-    const clear = ev.target.closest("[data-clear-step]");
-    if (clear) {
-      const index = Number(clear.dataset.clearStep);
-      steps = collectSteps();
-      steps[index].steps = [];
-      renderSteps();
-      toast("이 단계의 녹화 내용을 비웠습니다.");
-    }
-  });
-
-  /* 마우스 위치 찍기: 3초 카운트다운 뒤 현재 커서 좌표를 그 단계에 채운다 */
-  function startPointerPick(index, button) {
-    let left = 3;
-    steps = collectSteps();
+  if (act === 'run') {
     button.disabled = true;
-    button.textContent = `3초 뒤 위치를 찍습니다… (${left})`;
-    const tick = setInterval(async () => {
-      left -= 1;
-      if (left > 0) {
-        button.textContent = `3초 뒤 위치를 찍습니다… (${left})`;
-        return;
-      }
-      clearInterval(tick);
-      button.textContent = "위치 읽는 중…";
-      try {
-        const pos = await api("/api/pointer");
-        if (!pos.ok) {
-          toast(pos.message || "마우스 위치를 읽지 못했습니다. Windows PC 에서 사용해 주세요.", true);
-          button.disabled = false;
-          button.textContent = "🖱️ 마우스 위치 찍기 (3초)";
-          return;
-        }
-        steps[index].x = pos.x;
-        steps[index].y = pos.y;
-        renderSteps();
-        toast(`좌표 (${pos.x}, ${pos.y}) 를 넣었습니다.`);
-      } catch (err) {
-        toast(err.message, true);
-        button.disabled = false;
-        button.textContent = "🖱️ 마우스 위치 찍기 (3초)";
-      }
-    }, 1000);
+    try {
+      const res = await api(`/api/tasks/${task.id}/run`, { method: 'POST' });
+      toast(res.ok ? '실행을 시작했습니다.' : (res.message || '실행할 수 없습니다.'), res.ok ? 'ok' : 'err');
+      await refresh(true);
+    } catch (err) { toast(err.message, 'err'); }
+    finally { button.disabled = false; }
+    return;
   }
+  if (act === 'edit') { openEditor(task); return; }
+  if (act === 'duplicate') {
+    try {
+      await api(`/api/tasks/${task.id}/duplicate`, { method: 'POST' });
+      toast('작업을 복사했습니다.', 'ok');
+      await refresh(true);
+    } catch (err) { toast(err.message, 'err'); }
+    return;
+  }
+  if (act === 'move-up' || act === 'move-down') {
+    try {
+      await api(`/api/tasks/${task.id}/move`, { method: 'POST', body: { delta: act === 'move-up' ? -1 : 1 } });
+      await refresh(true);
+    } catch (err) { toast(err.message, 'err'); }
+    return;
+  }
+  if (act === 'del') {
+    if (!confirm(`'${task.name}' 작업을 삭제할까요?\n삭제하면 되돌릴 수 없습니다.`)) return;
+    try {
+      await api(`/api/tasks/${task.id}`, { method: 'DELETE' });
+      toast('작업을 삭제했습니다.', 'ok');
+      await refresh(true);
+    } catch (err) { toast(err.message, 'err'); }
+  }
+}
 
-  /* ------------------------------------------------------------------ templates */
-  $("#btnTemplates").addEventListener("click", () => {
-    const list = (STATE && STATE.templates) || [];
-    $("#templateList").innerHTML = list.map((t) => `
-      <div class="template-card">
-        <div>
-          <div class="template-name">${esc(t.name)}</div>
-          <div class="template-desc">${esc(t.description)}</div>
-          <div class="muted">${t.steps}개 단계 · 빈칸은 만든 뒤 채우세요</div>
+async function onTaskToggle(event) {
+  const input = event.target.closest('[data-act="toggle"]');
+  if (!input) return;
+  const card = input.closest('.task');
+  try {
+    await api(`/api/tasks/${card.dataset.id}/toggle`, { method: 'POST' });
+    await refresh(true);
+  } catch (err) {
+    toast(err.message, 'err');
+    input.checked = !input.checked;
+  }
+}
+
+async function stopRun() {
+  try {
+    const res = await api('/api/stop', { method: 'POST' });
+    toast(res.message || '중지했습니다.', res.ok ? 'ok' : '');
+    await refresh(true);
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function continueRun() {
+  try {
+    const res = await api('/api/pause/continue', { method: 'POST' });
+    if (!res.ok) toast(res.message || '지금은 멈춰 있지 않습니다.', 'err');
+    await refresh(true);
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+/* ------------------------------------------------------------ editor */
+function openEditor(task) {
+  S.editingId = task?.id || null;
+  S.editor = task ? {
+    name: task.name || '',
+    note: task.note || '',
+    steps: clone(task.steps || []),
+    schedule: clone(task.schedule || { type: 'manual', time: '09:00' }),
+    timeoutSeconds: task.timeoutSeconds || 600,
+    enabled: task.enabled !== false,
+  } : {
+    name: '',
+    note: '',
+    steps: [],
+    schedule: { type: 'manual', time: '09:00', days: [0, 1, 2, 3, 4], day: 1 },
+    timeoutSeconds: 600,
+    enabled: true,
+  };
+  if (!S.editor.schedule.days) S.editor.schedule.days = [0, 1, 2, 3, 4];
+  if (!S.editor.schedule.day) S.editor.schedule.day = 1;
+  S.editor.steps.forEach((step) => {
+    if (!META[step.type]) step.type = 'wait';
+    if (step.type === 'screen_click') { step.x = Number(step.x) || 0; step.y = Number(step.y) || 0; }
+  });
+
+  $('#editorKicker').textContent = task ? '작업 편집' : '새 작업';
+  $('#editorTitle').textContent = task ? '이 작업을 고쳐요' : '무엇을 자동으로 할까요?';
+  $('#fName').value = S.editor.name;
+  $('#fNote').value = S.editor.note;
+  $('#fTimeout').value = Math.max(1, Math.round((S.editor.timeoutSeconds || 600) / 60));
+  $('#btnDeleteTask').classList.toggle('hidden', !task);
+  renderSteps();
+  renderSchedule();
+  openModal('editorModal');
+  loadWindows(false);
+  setTimeout(() => $('#fName').focus(), 80);
+}
+
+function renderSteps() {
+  const steps = S.editor?.steps || [];
+  const list = $('#stepList');
+  $('#emptySteps').classList.toggle('hidden', steps.length > 0);
+  list.innerHTML = steps.map((step, index) => stepCard(step, index)).join('');
+}
+
+function stepCard(step, index) {
+  const meta = META[step.type] || { icon: '•', label: step.type };
+  let body = '';
+  if (step.type === 'open_url') {
+    body = `<input class="wide" data-prop="url" type="text" value="${esc(step.url || '')}" placeholder="https://business.kakao.com">
+      <p class="hint">지금 쓰는 크롬·엣지에 새 탭으로 열립니다. 로그인은 그대로 유지돼요.</p>`;
+  } else if (step.type === 'focus_window') {
+    body = `<div class="row">
+        <input class="wide" data-prop="window" list="windowOptions" value="${esc(step.window || '')}" placeholder="창 제목 일부 (예: Chrome, 카카오, 국민은행)">
+        <button class="chip" data-act="windows">🔄 창 목록</button>
+      </div>
+      <label class="small"><input type="checkbox" data-prop="maximize" ${step.maximize !== false ? 'checked' : ''}> 최대화하기</label>`;
+  } else if (step.type === 'screen_click') {
+    const missing = (Number(step.x) || 0) === 0 && (Number(step.y) || 0) === 0;
+    body = `<div class="row">
+        <label class="small">X <input class="coord" data-prop="x" type="number" value="${Number(step.x) || 0}"></label>
+        <label class="small">Y <input class="coord" data-prop="y" type="number" value="${Number(step.y) || 0}"></label>
+        <select data-prop="button">
+          <option value="left" ${step.button === 'left' || !step.button ? 'selected' : ''}>왼쪽 클릭</option>
+          <option value="double" ${step.button === 'double' ? 'selected' : ''}>더블클릭</option>
+          <option value="right" ${step.button === 'right' ? 'selected' : ''}>오른쪽 클릭</option>
+        </select>
+        <button class="pick-btn" data-act="pick">🎯 위치 찍기 (3초)</button>
+      </div>
+      ${missing ? '<span class="warn-badge">아직 위치를 찍지 않았습니다 — [🎯 위치 찍기]를 눌러 주세요</span>' : `<span class="coord-badge">저장된 위치 (${Number(step.x)}, ${Number(step.y)})</span>`}
+      <div class="thumb">${step.thumb ? `<img src="${esc(step.thumb)}" alt="클릭 위치 미리보기">` : '<span class="thumb-empty">위치를 찍으면 이 근처 화면이 작게 보여요.</span>'}<span class="thumb-empty">버튼을 누른 뒤 3초 안에 마우스를 클릭할 곳에 올려 두세요.</span></div>`;
+  } else if (step.type === 'type_text') {
+    const secrets = S.data?.secrets || [];
+    const secretMode = Boolean(step.secretRef) || step._secretMode;
+    body = `<div class="seg small">
+        <button data-act="mode-text" class="${secretMode ? '' : 'active'}">글자 직접 입력</button>
+        <button data-act="mode-secret" class="${secretMode ? 'active' : ''}">비밀번호 보관함</button>
+      </div>
+      ${secretMode
+        ? `<div class="row"><select class="wide" data-prop="secretRef">
+             <option value="">— 등록한 비밀번호 선택 —</option>
+             ${secrets.map((item) => `<option value="${esc(item.name)}" ${step.secretRef === item.name ? 'selected' : ''}>${esc(item.name)}</option>`).join('')}
+           </select></div>
+           <p class="hint">${secrets.length ? '값은 화면·기록·내보내기에 나오지 않습니다.' : '등록된 비밀번호가 없습니다. [⚙️ 설정] → 비밀번호 보관함에서 먼저 등록해 주세요.'}</p>`
+        : `<textarea data-prop="text" placeholder="입력할 글자 (한글 OK)">${esc(step.text || '')}</textarea>`}
+      <label class="small">입력 방법
+        <select data-prop="method">
+          <option value="paste" ${step.method !== 'type' ? 'selected' : ''}>붙여넣기 (빠르고 한글 안전)</option>
+          <option value="type" ${step.method === 'type' ? 'selected' : ''}>한 글자씩 입력 (붙여넣기가 막힌 곳)</option>
+        </select>
+      </label>`;
+  } else if (step.type === 'key_press') {
+    body = `<div class="row"><input data-prop="keys" type="text" value="${esc(step.keys || 'Enter')}" placeholder="Enter"></div>
+      <div class="chips">
+        ${['Enter', 'Tab', 'Esc', 'Ctrl+S', 'Ctrl+L', 'F5'].map((key) => `<button class="chip" data-act="key" data-key="${key}">${key}</button>`).join('')}
+      </div>`;
+  } else if (step.type === 'wait') {
+    body = `<div class="row">
+        <div class="chips">
+          ${[3, 5, 10, 30].map((sec) => `<button class="chip" data-act="wait" data-sec="${sec}">${sec}초</button>`).join('')}
         </div>
-        <button class="btn tiny primary" data-template="${esc(t.id)}">만들기</button>
-      </div>`).join("") || '<p class="muted">템플릿이 없습니다.</p>';
-    openModal("templateModal");
-  });
-
-  $("#templateList").addEventListener("click", async (ev) => {
-    const btn = ev.target.closest("[data-template]");
-    if (!btn) return;
-    btn.disabled = true;
-    try {
-      const r = await api(`/api/templates/${btn.dataset.template}`, { method: "POST" });
-      toast(`템플릿으로 작업을 만들었습니다: ${r.task.name}`);
-      closeModal("templateModal");
-      await refresh();
-      const task = STATE.tasks.find((t) => t.id === r.task.id);
-      if (task) openTask(task);
-    } catch (err) {
-      toast(err.message, true);
-    } finally {
-      btn.disabled = false;
-    }
-  });
-
-  /* ------------------------------------------------------------------ recording */
-  $("#btnRecord").addEventListener("click", () => openRecord(null));
-
-  function openRecord(targetIndex) {
-    const url = (targetIndex != null && steps[targetIndex] && steps[targetIndex].startUrl) || $("#fUrl").value.trim();
-    recordTarget = targetIndex;
-    $("#rUrl").value = url || "";
-    $("#recordTargetHint").textContent = targetIndex != null
-      ? `${targetIndex + 1}번 단계(현재 브라우저 단계)에 기록합니다. 브라우저에서 클릭·입력하고 왼쪽 아래 [저장]을 누르세요.`
-      : "브라우저가 열리면 평소처럼 클릭·입력하고, 화면 왼쪽 아래 [저장]을 누르면 단계로 들어옵니다.";
-    $("#recordStatus").textContent = "대기 중 · [녹화 시작]을 누르세요.";
-    openModal("recordModal");
+        <label class="small"><input class="coord" data-prop="seconds" type="number" min="0" step="1" value="${Number(step.ms || 0) / 1000}"> 초</label>
+      </div>`;
+  } else if (step.type === 'pause') {
+    body = `<textarea data-prop="message" placeholder="예: 공동인증서 로그인을 직접 마친 뒤 [계속하기]를 누르세요.">${esc(step.message || '')}</textarea>
+      <label class="small">최대 기다림 <input class="coord" data-prop="timeoutMin" type="number" min="1" value="${Math.max(1, Math.round((Number(step.timeoutSec) || 600) / 60))}"> 분</label>
+      <p class="hint">실행 중 화면 위에 노란 배너가 뜹니다. 직접 일을 마치고 [계속하기]를 누르면 이어서 진행합니다.</p>`;
+  } else if (step.type === 'launch_app') {
+    body = `<div class="row">
+        <input class="wide" data-prop="path" type="text" value="${esc(step.path || '')}" placeholder="C:\\Program Files\\...\\프로그램.exe">
+        <button class="chip" data-act="pick-file">📂 찾아보기</button>
+      </div>
+      <label class="small"><input type="checkbox" data-prop="wait" ${step.wait ? 'checked' : ''}> 프로그램이 끝날 때까지 기다리기</label>`;
+  } else if (step.type === 'download_url') {
+    body = `<input class="wide" data-prop="url" type="text" value="${esc(step.url || '')}" placeholder="https://.../파일.xlsx">
+      <input class="wide" data-prop="filename" type="text" value="${esc(step.filename || '')}" placeholder="저장할 파일 이름 (비우면 자동)">`;
   }
+  return `<div class="step ${step.enabled === false ? 'off' : ''}" data-i="${index}">
+    <div class="step-head">
+      <span class="step-num">${index + 1}</span>
+      <span class="step-icon">${meta.icon}</span>
+      <b>${meta.label}</b>
+      <span class="spacer"></span>
+      <button class="mini" data-act="up" title="위로" ${index === 0 ? 'disabled' : ''}>↑</button>
+      <button class="mini" data-act="down" title="아래로" ${index === (S.editor.steps.length - 1) ? 'disabled' : ''}>↓</button>
+      <button class="mini" data-act="step-toggle" title="${step.enabled === false ? '켜기' : '끄기'}">${step.enabled === false ? '▶' : '⏸'}</button>
+      <button class="mini danger" data-act="del-step" title="이 단계 삭제">🗑</button>
+    </div>
+    <div class="step-body">
+      ${body}
+      <input class="desc" data-prop="description" type="text" value="${esc(step.description || '')}" placeholder="이 단계 설명 (선택 — 비워 두면 자동)">
+    </div>
+  </div>`;
+}
 
-  $("#btnRecordStart").addEventListener("click", async () => {
-    const url = $("#rUrl").value.trim();
-    if (!url) { toast("시작 URL을 입력해 주세요.", true); return; }
-    try {
-      await api("/api/record/start", { method: "POST", body: { url, name: $("#fName").value } });
-      pollRecord();
-    } catch (err) {
-      toast(err.message, true);
-    }
-  });
+function onStepClick(event) {
+  const button = event.target.closest('[data-act]');
+  if (!button) return;
+  const card = button.closest('.step');
+  if (!card) return;
+  const index = Number(card.dataset.i);
+  const step = S.editor?.steps[index];
+  if (!step) return;
+  const act = button.dataset.act;
 
-  $("#btnRecordCancel").addEventListener("click", async () => {
-    try { await api("/api/record/cancel", { method: "POST" }); } catch (e) {}
-  });
-
-  function pollRecord() {
-    clearInterval(recordPoll);
-    recordPoll = setInterval(async () => {
-      try {
-        const r = await api("/api/record/status");
-        const rec = r.record || {};
-        const box = $("#recordStatus");
-        if (rec.status === "starting") {
-          box.innerHTML = '<span class="dot-live"></span>브라우저를 여는 중입니다…';
-        } else if (rec.status === "recording") {
-          box.innerHTML = `<span class="dot-live"></span>녹화 중 · ${rec.count || 0}단계<br><span class="hint">브라우저에서 동작을 마친 뒤 화면 왼쪽 아래 [저장]을 누르세요.</span>`;
-        } else if (rec.status === "done") {
-          box.textContent = `✅ ${rec.count}단계를 기록했습니다.`;
-          clearInterval(recordPoll);
-          const incoming = (rec.steps || []).map((s) => JSON.parse(JSON.stringify(s)));
-          steps = collectSteps();
-          if (recordTarget != null && steps[recordTarget] && steps[recordTarget].type === "browser_steps") {
-            steps[recordTarget].steps = incoming;
-          } else {
-            steps = steps.concat(incoming);
-          }
-          recordTarget = null;
-          renderSteps();
-          closeModal("recordModal");
-          toast(`${incoming.length}개 단계를 작업에 추가했습니다.`);
-          refresh();
-        } else if (rec.status === "empty") {
-          box.textContent = "기록된 동작이 없습니다. 브라우저에서 클릭/입력을 한 뒤 다시 시도해 주세요.";
-          clearInterval(recordPoll);
-        } else if (rec.status === "cancelled") {
-          box.textContent = "녹화를 취소했습니다.";
-          clearInterval(recordPoll);
-        } else if (rec.status === "error") {
-          box.textContent = "❌ " + (rec.message || "녹화 오류");
-          clearInterval(recordPoll);
-        }
-      } catch (err) {
-        console.error(err);
-      }
-    }, 1300);
+  if (act === 'up' || act === 'down') {
+    const target = act === 'up' ? index - 1 : index + 1;
+    if (target < 0 || target >= S.editor.steps.length) return;
+    const [item] = S.editor.steps.splice(index, 1);
+    S.editor.steps.splice(target, 0, item);
+    renderSteps();
+    return;
   }
-
-  /* ------------------------------------------------------------------ save task */
-  $("#btnSaveTask").addEventListener("click", async () => {
-    const name = $("#fName").value.trim();
-    if (!name) { toast("작업 이름을 입력해 주세요.", true); $("#fName").focus(); return; }
-    const payload = {
-      name,
-      startUrl: $("#fUrl").value.trim(),
-      note: $("#fNote").value.trim(),
-      mode,
-      script: $("#fScript").value,
-      waitFor: $("#fWaitFor").value.trim(),
-      settleSeconds: Number($("#fSettle").value) || 20,
-      steps: mode === "steps" ? collectSteps() : (editing ? editing.steps : []),
-      windowMode: $("#fWindow").value,
-      timeoutSeconds: Number($("#fTimeout").value) || 600,
-      downloadDir: $("#fDownloadDir").value.trim(),
-      schedule: {
-        type: $("#fScheduleType").value,
-        time: $("#fScheduleTime").value || "09:00",
-        days: $$("#fDays input:checked").map((b) => Number(b.value)),
-        day: Number($("#fScheduleDay").value) || 1
-      },
-      enabled: $("#fEnabled").checked
-    };
-    if (mode === "steps" && !payload.steps.length) {
-      if (!confirm("단계가 하나도 없습니다. 그래도 저장할까요? (나중에 추가할 수 있습니다)")) return;
+  if (act === 'del-step') {
+    S.editor.steps.splice(index, 1);
+    renderSteps();
+    return;
+  }
+  if (act === 'step-toggle') {
+    step.enabled = step.enabled === false;
+    renderSteps();
+    return;
+  }
+  if (act === 'pick') {
+    startPick(index, button);
+    return;
+  }
+  if (act === 'mode-text') {
+    step.secretRef = '';
+    step._secretMode = false;
+    renderSteps();
+    return;
+  }
+  if (act === 'mode-secret') {
+    step._secretMode = true;
+    if (!step.secretRef) {
+      const first = (S.data?.secrets || [])[0];
+      step.secretRef = first ? first.name : '';
     }
-    try {
-      if (editing) await api(`/api/tasks/${editing.id}`, { method: "PUT", body: payload });
-      else await api("/api/tasks", { method: "POST", body: payload });
-      toast("저장했습니다.");
-      closeModal("taskModal");
-      refresh();
-    } catch (err) {
-      toast(err.message, true);
-    }
-  });
+    renderSteps();
+    return;
+  }
+  if (act === 'key') {
+    step.keys = button.dataset.key;
+    renderSteps();
+    return;
+  }
+  if (act === 'wait') {
+    step.ms = Number(button.dataset.sec) * 1000;
+    renderSteps();
+    return;
+  }
+  if (act === 'windows') {
+    loadWindows(true);
+    return;
+  }
+  if (act === 'pick-file') {
+    pickFile(button, index);
+  }
+}
 
-  $("#btnDeleteTask").addEventListener("click", async () => {
-    if (!editing) return;
-    if (!confirm(`'${editing.name}' 작업을 삭제할까요?`)) return;
-    try {
-      await api(`/api/tasks/${editing.id}`, { method: "DELETE" });
-      toast("삭제했습니다.");
-      closeModal("taskModal");
-      refresh();
-    } catch (err) { toast(err.message, true); }
-  });
+function onStepInput(event) {
+  const input = event.target;
+  const card = input.closest('.step');
+  if (!card) return;
+  const step = S.editor?.steps[Number(card.dataset.i)];
+  if (!step) return;
+  const prop = input.dataset.prop;
+  if (!prop) return;
+  if (input.type === 'checkbox') {
+    step[prop] = input.checked;
+    return;
+  }
+  if (prop === 'seconds') {
+    step.ms = Math.max(0, Math.round((Number(input.value) || 0) * 1000));
+    return;
+  }
+  if (prop === 'timeoutMin') {
+    step.timeoutSec = Math.max(10, Math.round((Number(input.value) || 1) * 60));
+    return;
+  }
+  if (prop === 'x' || prop === 'y') {
+    step[prop] = Math.max(0, Math.round(Number(input.value) || 0));
+    if (event.type === 'change') renderSteps();
+    return;
+  }
+  step[prop] = input.value;
+}
 
-  $("#btnNew").addEventListener("click", () => openTask(null));
-
-  /* ------------------------------------------------------------------ export / import */
-  $("#btnExport").addEventListener("click", async () => {
-    try {
-      const res = await fetch("/api/export", { headers: { "X-Wony-Token": CFG.token } });
-      if (!res.ok) throw new Error("내보내기 실패");
-      const blob = await res.blob();
-      const stamp = new Date();
-      const name = `wony-tasks-${stamp.getFullYear()}${String(stamp.getMonth() + 1).padStart(2, "0")}${String(stamp.getDate()).padStart(2, "0")}.json`;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 3000);
-      toast("작업 목록을 내보냈습니다. (비밀번호 값은 빠지고 이름만 들어갑니다)");
-    } catch (err) { toast(err.message, true); }
-  });
-
-  $("#importFile").addEventListener("change", async (ev) => {
-    const file = ev.target.files && ev.target.files[0];
-    ev.target.value = "";
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const r = await api("/api/import", { method: "POST", raw: text });
-      toast(r.message || "가져왔습니다.");
-      refresh();
-    } catch (err) { toast(err.message, true); }
-  });
-
-  /* ------------------------------------------------------------------ login browser */
-  $("#btnLogin").addEventListener("click", () => {
-    $("#lUrl").value = "";
-    $("#loginStatus").textContent = "대기 중 · [브라우저 열기]를 누르세요.";
-    openModal("loginModal");
-  });
-
-  $("#btnLoginOpen").addEventListener("click", async () => {
-    try {
-      const r = await api("/api/login/open", { method: "POST", body: { url: $("#lUrl").value.trim() } });
-      $("#loginStatus").innerHTML = '<span class="dot-live"></span>' + esc(r.message || "로그인 후 창을 닫아 주세요.");
-    } catch (err) {
-      toast(err.message, true);
-      $("#loginStatus").textContent = err.message;
-    }
-  });
-
-  $("#btnLoginClose").addEventListener("click", async () => {
-    try {
-      await api("/api/login/close", { method: "POST" });
-      toast("로그인 창을 닫습니다.");
-    } catch (err) { toast(err.message, true); }
-  });
-
-  /* ------------------------------------------------------------------ settings */
-  $("#btnSettings").addEventListener("click", () => {
-    if (!STATE) return;
-    const s = STATE.settings;
-    $("#sAutostart").checked = !!s.autostart;
-    $("#sDownloadDir").value = s.defaultDownloadDir || "";
-    $("#sGrace").value = s.graceMinutes != null ? s.graceMinutes : 15;
-    $("#sChannel").value = s.browserChannel || "auto";
-    $("#sBridge").checked = s.bridgeEnabled !== false;
-    $("#sBridgePort").value = s.bridgePort || 17891;
-    $("#sBrowser").textContent = (STATE.browser && STATE.browser.channel) || "아직 실행 안 함";
-    $("#sProfile").textContent = STATE.profileDir;
-    $("#sData").textContent = STATE.dataDir;
-    $("#sVersion").textContent = STATE.version + " · " + (STATE.hostname || "");
-    renderBridgeStatus();
-    renderSecrets();
-    openModal("settingsModal");
-  });
-
-  function renderBridgeStatus(extra) {
-    const box = $("#sBridgeStatus");
-    if (!box) return;
-    const bridge = (extra && extra.bridge) || (STATE && STATE.bridge) || {};
-    if (!bridge.enabledSetting) {
-      box.textContent = "꺼짐 (확장 명령을 받지 않습니다)";
-      box.className = "muted";
+async function startPick(index, button) {
+  if (S.picking) return;
+  S.picking = true;
+  button.classList.add('counting');
+  let count = 3;
+  button.textContent = `${count}초 뒤 찍기…`;
+  const timer = setInterval(() => {
+    count -= 1;
+    if (count > 0) button.textContent = `${count}초 뒤 찍기…`;
+    else button.textContent = '위치 읽는 중…';
+  }, 1000);
+  try {
+    await sleep(3000);
+    const res = await api('/api/pointer?thumb=1');
+    if (!res.ok) {
+      toast(res.message || '마우스 위치를 읽지 못했습니다.', 'err');
       return;
     }
-    if (bridge.extensionConnected) {
-      const ext = bridge.extension || {};
-      box.textContent = `연결됨 · ${bridge.address} · 확장 v${ext.version || "?"}`;
-      box.className = "bridge-ok";
+    if (!S.editor?.steps[index]) return;
+    const step = S.editor.steps[index];
+    step.x = res.x;
+    step.y = res.y;
+    step.thumb = res.thumb || '';
+    renderSteps();
+    toast(`위치를 저장했습니다 (${res.x}, ${res.y})`, 'ok');
+  } catch (err) {
+    toast(err.message, 'err');
+  } finally {
+    clearInterval(timer);
+    S.picking = false;
+  }
+}
+
+async function pickFile(button, index) {
+  const old = button.textContent;
+  button.disabled = true;
+  button.textContent = '선택 중…';
+  try {
+    const res = await api('/api/pick-file', { method: 'POST' });
+    if (res.ok && res.path) {
+      if (!S.editor?.steps[index]) return;
+      S.editor.steps[index].path = res.path;
+      renderSteps();
+      toast('프로그램을 골랐습니다.', 'ok');
     } else {
-      box.textContent = `대기 중 · ${bridge.address || ""}` + (bridge.error ? ` (${bridge.error})` : "");
-      box.className = "muted";
+      toast(res.message || '선택이 취소되었습니다.', '');
+    }
+  } catch (err) {
+    toast(err.message, 'err');
+  } finally {
+    button.disabled = false;
+    button.textContent = old;
+  }
+}
+
+async function loadWindows(showToast) {
+  try {
+    const res = await api('/api/windows');
+    S.windows = res.windows || [];
+    fillWindowOptions();
+    if (showToast) {
+      toast(res.ok ? `${S.windows.length}개 창을 찾았습니다.` : (res.message || '창 목록을 읽지 못했습니다.'), res.ok ? 'ok' : 'err');
+      renderSteps();
+    }
+  } catch (err) {
+    if (showToast) toast(err.message, 'err');
+  }
+}
+
+function fillWindowOptions() {
+  $('#windowOptions').innerHTML = S.windows
+    .map((item) => `<option value="${esc(item.title)}">${esc(item.process || '')}</option>`)
+    .join('');
+}
+
+/* ------------------------------------------------------------ schedule */
+function renderSchedule() {
+  const schedule = S.editor?.schedule || { type: 'manual', time: '09:00' };
+  $$('#scheduleTypes button').forEach((button) => {
+    button.classList.toggle('active', button.dataset.type === schedule.type);
+  });
+  const detail = $('#scheduleDetail');
+  if (schedule.type === 'manual') {
+    detail.innerHTML = '<p class="hint">직접 [▶ 지금 실행]을 누를 때만 실행합니다.</p>';
+  } else {
+    const time = `<label class="small">시각 <input type="time" data-sched="time" value="${esc(schedule.time || '09:00')}"></label>`;
+    if (schedule.type === 'daily') {
+      detail.innerHTML = time;
+    } else if (schedule.type === 'weekly') {
+      const days = schedule.days || [0, 1, 2, 3, 4];
+      detail.innerHTML = `<div class="days">${DAYS.map((name, index) => `<button class="day-btn ${days.includes(index) ? 'active' : ''}" data-day="${index}">${name}</button>`).join('')}</div>${time}`;
+    } else if (schedule.type === 'monthly') {
+      detail.innerHTML = `<label class="small">매월 <input type="number" min="1" max="31" data-sched="day" value="${Number(schedule.day) || 1}"> 일</label>${time}`;
     }
   }
+  updateScheduleSummary();
+}
 
-  $("#btnBridgeTest").addEventListener("click", async () => {
-    const box = $("#sBridgeStatus");
-    box.textContent = "확인 중…";
-    try {
-      const r = await api("/api/bridge/test", { method: "POST" });
-      box.textContent = `연결됨 · ${(r.bridge && r.bridge.address) || ""} · 확장 v${(r.bridge && r.bridge.extension && r.bridge.extension.version) || "?"}`;
-      box.className = "bridge-ok";
-      toast(r.message || "확장이 연결되어 있습니다.");
-    } catch (err) {
-      box.textContent = err.message;
-      box.className = "bad";
-      toast(err.message, true);
-    }
-  });
-
-  $("#btnSaveSettings").addEventListener("click", async () => {
-    try {
-      const r = await api("/api/settings", {
-        method: "POST",
-        body: {
-          autostart: $("#sAutostart").checked,
-          defaultDownloadDir: $("#sDownloadDir").value.trim(),
-          graceMinutes: Number($("#sGrace").value) || 0,
-          browserChannel: $("#sChannel").value,
-          bridgeEnabled: $("#sBridge").checked,
-          bridgePort: Number($("#sBridgePort").value) || 17891
-        }
-      });
-      toast("설정을 저장했습니다.");
-      closeModal("settingsModal");
-      await refresh();
-      if (r.bridge) renderBridgeStatus({ bridge: { ...STATE.bridge, ...r.bridge, enabledSetting: STATE.settings.bridgeEnabled } });
-    } catch (err) { toast(err.message, true); }
-  });
-
-  /* 비밀번호 보관함 */
-  async function loadSecrets() {
-    try {
-      const r = await api("/api/secrets");
-      secrets = r.items || [];
-    } catch (e) {
-      secrets = [];
-    }
-    fillSecretDatalist();
-    return secrets;
+function updateScheduleSummary() {
+  const schedule = S.editor?.schedule || { type: 'manual' };
+  const target = $('#scheduleSummary');
+  if (schedule.type === 'manual') {
+    target.textContent = '직접 누를 때만 실행합니다.';
+  } else if (schedule.type === 'daily') {
+    target.textContent = `매일 ${schedule.time || '09:00'}에 자동으로 실행합니다.`;
+  } else if (schedule.type === 'weekly') {
+    const days = (schedule.days || []).slice().sort().map((index) => DAYS[index]).join('·');
+    target.textContent = `매주 ${days} ${schedule.time || '09:00'}에 자동으로 실행합니다.`;
+  } else {
+    target.textContent = `매월 ${schedule.day || 1}일 ${schedule.time || '09:00'}에 자동으로 실행합니다.`;
   }
+}
 
-  function fillSecretDatalist() {
-    let list = $("#secretNames");
-    if (!list) {
-      list = document.createElement("datalist");
-      list.id = "secretNames";
-      document.body.appendChild(list);
-    }
-    list.innerHTML = secrets.map((s) => `<option value="${esc(s.name)}">${s.hasValue ? "등록됨" : "비어 있음"}</option>`).join("");
+function onScheduleType(event) {
+  const button = event.target.closest('[data-type]');
+  if (!button || !S.editor) return;
+  S.editor.schedule.type = button.dataset.type;
+  if (!S.editor.schedule.time) S.editor.schedule.time = '09:00';
+  renderSchedule();
+}
+
+function onScheduleDetail(event) {
+  const input = event.target;
+  if (!S.editor) return;
+  if (input.dataset.sched === 'time') S.editor.schedule.time = input.value || '09:00';
+  if (input.dataset.sched === 'day') S.editor.schedule.day = Math.min(31, Math.max(1, Number(input.value) || 1));
+  updateScheduleSummary();
+}
+
+function onScheduleDetailClick(event) {
+  const day = event.target.closest('[data-day]');
+  if (!day || !S.editor) return;
+  const index = Number(day.dataset.day);
+  const days = new Set(S.editor.schedule.days || []);
+  if (days.has(index)) days.delete(index); else days.add(index);
+  if (!days.size) days.add(index);
+  S.editor.schedule.days = Array.from(days).sort();
+  renderSchedule();
+}
+
+/* ------------------------------------------------------------ save/delete */
+function newStep(type) {
+  const base = { type, description: '', enabled: true };
+  switch (type) {
+    case 'open_url': return { ...base, url: '' };
+    case 'focus_window': return { ...base, window: '', maximize: true };
+    case 'screen_click': return { ...base, x: 0, y: 0, button: 'left' };
+    case 'type_text': return { ...base, text: '', secretRef: '', method: 'paste' };
+    case 'key_press': return { ...base, keys: 'Enter' };
+    case 'wait': return { ...base, ms: 3000 };
+    case 'pause': return { ...base, message: '로그인·인증서 입력을 마친 뒤 [계속하기]를 눌러 주세요.', timeoutSec: 600 };
+    case 'launch_app': return { ...base, path: '', args: '', wait: false };
+    case 'download_url': return { ...base, url: '', filename: '' };
+    default: return { ...base, ms: 1000 };
   }
+}
 
-  function renderSecrets() {
-    const box = $("#secretList");
-    if (!box) return;
-    if (!secrets.length) {
-      box.innerHTML = '<p class="muted" style="margin:4px 0">등록된 비밀번호가 없습니다.</p>';
-      return;
-    }
-    box.innerHTML = secrets.map((s) => `
-      <div class="secret-row">
-        <code>${esc(s.name)}</code>
-        <span class="muted">${s.hasValue ? "등록됨 · " + esc(s.mode || "") : "비어 있음"}</span>
-        <button class="btn tiny danger" data-secret-del="${esc(s.name)}">삭제</button>
-      </div>`).join("");
+async function saveTask() {
+  if (!S.editor) return;
+  const name = ($('#fName').value || '').trim();
+  if (!name) { toast('작업 이름을 먼저 적어 주세요.', 'err'); $('#fName').focus(); return; }
+  if (!S.editor.steps.length) { toast('단계를 하나 이상 추가해 주세요.', 'err'); return; }
+  const emptyClick = S.editor.steps.some((step) => step.type === 'screen_click' && (Number(step.x) || 0) === 0 && (Number(step.y) || 0) === 0);
+  if (emptyClick && !confirm('위치를 아직 찍지 않은 클릭 단계가 있습니다.\n저장은 되지만, 실행할 때 그 단계에서 멈춥니다. 그래도 저장할까요?')) return;
+
+  const payload = {
+    name,
+    note: ($('#fNote').value || '').trim(),
+    steps: S.editor.steps.map((step) => {
+      const copy = { ...step };
+      delete copy._secretMode;
+      return copy;
+    }),
+    schedule: S.editor.schedule,
+    timeoutSeconds: Math.max(60, Math.round((Number($('#fTimeout').value) || 10) * 60)),
+    enabled: S.editor.enabled !== false,
+  };
+  try {
+    const res = S.editingId
+      ? await api(`/api/tasks/${S.editingId}`, { method: 'PUT', body: payload })
+      : await api('/api/tasks', { method: 'POST', body: payload });
+    if (!res.ok) { toast(res.message || '저장하지 못했습니다.', 'err'); return; }
+    closeModal('editorModal');
+    toast(S.editingId ? '작업을 저장했습니다.' : '새 작업을 만들었습니다.', 'ok');
+    await refresh(true);
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function deleteEditingTask() {
+  if (!S.editingId) return;
+  const task = (S.data?.tasks || []).find((item) => item.id === S.editingId);
+  if (!confirm(`'${task?.name || '이 작업'}'을(를) 삭제할까요?\n삭제하면 되돌릴 수 없습니다.`)) return;
+  try {
+    await api(`/api/tasks/${S.editingId}`, { method: 'DELETE' });
+    closeModal('editorModal');
+    toast('작업을 삭제했습니다.', 'ok');
+    await refresh(true);
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+/* ------------------------------------------------------------ settings */
+function openSettings() {
+  const data = S.data;
+  if (!data) return;
+  $('#sAutostart').checked = Boolean(data.settings?.autostart);
+  $('#sMinimize').checked = Boolean(data.settings?.minimizeToTray);
+  $('#sGrace').value = data.settings?.graceMinutes ?? 15;
+  $('#sVersion').textContent = data.version || version;
+  $('#sData').textContent = data.dataDir || '-';
+  $('#sPlatform').textContent = data.windowsPc ? 'Windows (모든 기능 사용 가능)' : `${data.platform} (미리보기)`;
+  renderSecrets();
+  openModal('settingsModal');
+}
+
+function renderSecrets() {
+  const items = S.data?.secrets || [];
+  const box = $('#secretList');
+  if (!items.length) {
+    box.innerHTML = '<p class="hint">등록된 비밀번호가 없습니다.</p>';
+    return;
   }
-
-  $("#secretList").addEventListener("click", async (ev) => {
-    const btn = ev.target.closest("[data-secret-del]");
-    if (!btn) return;
-    if (!confirm(`'${btn.dataset.secretDel}' 비밀번호를 삭제할까요?`)) return;
-    try {
-      await api(`/api/secrets/${encodeURIComponent(btn.dataset.secretDel)}`, { method: "DELETE" });
-      await loadSecrets();
-      renderSecrets();
-      toast("삭제했습니다.");
-    } catch (err) { toast(err.message, true); }
+  box.innerHTML = items.map((item) => `<div class="secret-row">
+    <span>🔒</span><b>${esc(item.name)}</b>
+    <span class="ok">${item.hasValue ? '등록됨' : '비어 있음'}</span>
+    <button class="chip" data-secret-del="${esc(item.name)}">삭제</button>
+  </div>`).join('');
+  $$('[data-secret-del]', box).forEach((button) => {
+    button.onclick = async () => {
+      if (!confirm(`'${button.dataset.secretDel}' 비밀번호를 삭제할까요?`)) return;
+      try {
+        await api(`/api/secrets/${encodeURIComponent(button.dataset.secretDel)}`, { method: 'DELETE' });
+        await refresh(true);
+        renderSecrets();
+        toast('삭제했습니다.', 'ok');
+      } catch (err) { toast(err.message, 'err'); }
+    };
   });
+}
 
-  $("#btnSaveSecret").addEventListener("click", async () => {
-    const name = $("#secretName").value.trim();
-    const value = $("#secretValue").value;
-    if (!name || !value) { toast("이름과 값을 모두 입력해 주세요.", true); return; }
-    try {
-      await api("/api/secrets", { method: "POST", body: { name, value } });
-      $("#secretValue").value = "";
-      await loadSecrets();
-      renderSecrets();
-      toast(`'${name}' 을 등록했습니다.`);
-    } catch (err) { toast(err.message, true); }
-  });
+async function saveSecret() {
+  const name = ($('#secretName').value || '').trim();
+  const value = $('#secretValue').value;
+  if (!name) { toast('비밀번호 이름을 적어 주세요.', 'err'); return; }
+  if (!value) { toast('비밀번호 값을 적어 주세요.', 'err'); return; }
+  try {
+    const res = await api('/api/secrets', { method: 'POST', body: { name, value } });
+    if (!res.ok) { toast(res.message || '등록하지 못했습니다.', 'err'); return; }
+    $('#secretName').value = '';
+    $('#secretValue').value = '';
+    await refresh(true);
+    renderSecrets();
+    toast('비밀번호를 등록했습니다.', 'ok');
+  } catch (err) { toast(err.message, 'err'); }
+}
 
-  $$("[data-open]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const which = btn.dataset.open;
-      const r = await api("/api/open-folder", { method: "POST", body: { which } });
-      if (!r.ok) toast("폴더를 열지 못했습니다: " + (r.path || ""), true);
+async function saveSettings() {
+  try {
+    const res = await api('/api/settings', {
+      method: 'POST',
+      body: {
+        autostart: $('#sAutostart').checked,
+        minimizeToTray: $('#sMinimize').checked,
+        graceMinutes: Number($('#sGrace').value) || 15,
+      },
     });
-  });
+    if (!res.ok) { toast(res.message || '설정을 저장하지 못했습니다.', 'err'); return; }
+    closeModal('settingsModal');
+    toast('설정을 저장했습니다.', 'ok');
+    await refresh(true);
+  } catch (err) { toast(err.message, 'err'); }
+}
 
-  /* ------------------------------------------------------------------ quit / close */
-  $("#btnQuit").addEventListener("click", async () => {
-    if (!confirm("WonyAutoRunner를 종료할까요? 예약 실행도 함께 멈춥니다.")) return;
-    try {
-      await api("/api/quit", { method: "POST" });
-      document.body.innerHTML = '<div style="padding:60px;text-align:center;font-family:Malgun Gothic"><h1>프로그램을 종료했습니다.</h1><p>이 창을 닫으셔도 됩니다. 다시 쓰시려면 바탕화면의 WonyAutoRunner를 실행하세요.</p></div>';
-    } catch (err) { toast(err.message, true); }
-  });
+/* ------------------------------------------------------------ import/export/folders */
+async function exportTasks() {
+  try {
+    const res = await fetch('/api/export', { headers: { 'X-Wony-Token': token } });
+    if (!res.ok) throw new Error('내보내기에 실패했습니다.');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    const now = new Date();
+    anchor.href = url;
+    anchor.download = `wony-tasks-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}.json`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+    toast('작업을 파일로 내보냈습니다.', 'ok');
+  } catch (err) { toast(err.message, 'err'); }
+}
 
-  document.addEventListener("click", (ev) => {
-    const closer = ev.target.closest("[data-close]");
-    if (closer) closeModal(closer.dataset.close);
-    if (ev.target.classList.contains("modal")) ev.target.classList.add("hidden");
-  });
+async function importTasks(event) {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const res = await api('/api/import', { method: 'POST', raw: text });
+    toast(res.message || `${res.added?.length || 0}개 작업을 가져왔습니다.`, res.ok ? 'ok' : 'err');
+    await refresh(true);
+  } catch (err) { toast(err.message, 'err'); }
+  finally { event.target.value = ''; }
+}
 
-  $("#btnRefresh").addEventListener("click", () => refresh());
+async function openFolder(which) {
+  try {
+    const res = await api('/api/open-folder', { method: 'POST', body: { which } });
+    if (!res.ok) toast(res.message || '폴더를 열지 못했습니다.', 'err');
+  } catch (err) { toast(err.message, 'err'); }
+}
 
-  /* ------------------------------------------------------------------ start */
-  fillCategorySelect();
-  loadSecrets();
-  refresh();
-  setInterval(refresh, 3000);
-  setInterval(() => {
-    if (!$("#settingsModal").classList.contains("hidden")) renderBridgeStatus();
-  }, 4000);
-})();
+async function quitApp() {
+  if (!confirm('WonyAutoRunner를 종료할까요?\n예약된 작업도 함께 멈춥니다.')) return;
+  try {
+    await api('/api/quit', { method: 'POST' });
+    toast('종료합니다. 잠시만 기다려 주세요.', 'ok');
+    setTimeout(() => window.close(), 800);
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+/* ------------------------------------------------------------ modal */
+function openModal(id) {
+  $('#' + id).classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+}
+function closeModal(id) {
+  $('#' + id).classList.add('hidden');
+  document.body.style.overflow = '';
+  if (id === 'editorModal') { S.editingId = null; S.editor = null; }
+}
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  const open = $$('.modal').find((modal) => !modal.classList.contains('hidden'));
+  if (open) closeModal(open.id);
+});

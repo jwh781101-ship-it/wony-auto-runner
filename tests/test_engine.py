@@ -1,87 +1,199 @@
-from pathlib import Path
+import time
 
-from app.engine import Engine, _looks_like_function, clean_filename, frame_url_matches, strip_js_prefix
+import pytest
 
-
-def test_strip_js_prefix():
-    assert strip_js_prefix("javascript:alert(1)") == "alert(1)"
-    assert strip_js_prefix("  JavaScript: void 0; alert(1)") == "alert(1)"
-    assert strip_js_prefix("(()=>{})()") == "(()=>{})()"
-    assert strip_js_prefix("") == ""
+from app.engine import Engine
 
 
-def test_looks_like_function():
-    assert _looks_like_function("() => { window.x = 1; }")
-    assert _looks_like_function("async () => { await 1; }")
-    assert _looks_like_function("(a, b) => a + b")
-    assert _looks_like_function("function () { return 1; }")
-    assert not _looks_like_function("window.x = 1;")
-    assert not _looks_like_function("(()=>{})()")
+def wait_until(predicate, timeout=8.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        value = predicate()
+        if value:
+            return value
+        time.sleep(0.05)
+    return predicate()
 
 
-def test_strip_js_prefix_keeps_arrow_function():
-    code = strip_js_prefix("javascript:() => { window._AUTO_RUNNER_DONE = 1; }")
-    assert _looks_like_function(code)
+def wait_done(store, task_id, timeout=8.0):
+    return wait_until(lambda: ((store.get(task_id) or {}).get("lastRun") or {}).get("status"), timeout)
 
 
-def test_clean_filename_removes_windows_forbidden_chars():
-    assert clean_filename('거래내역 2026/12:10?.xlsx') == "거래내역 2026_12_10_.xlsx"
-    assert clean_filename("") == "download"
+def last_status(store, task_id):
+    task = store.get(task_id) or {}
+    return (task.get("lastRun") or {}).get("status")
 
 
-def test_frame_url_matches_handles_query_changes():
-    assert frame_url_matches("https://bank.example/a/b.jsp?x=1", "https://bank.example/a/b.jsp?x=2")
-    assert frame_url_matches("https://bank.example/main", "https://bank.example/main")
-    assert not frame_url_matches("https://bank.example/a", "https://other.example/a")
+def test_runs_all_five_blocks_in_order(engine, store, fake_backend):
+    task = store.add(
+        {
+            "name": "다섯 블록",
+            "steps": [
+                {"type": "open_url", "url": "https://business.kakao.com"},
+                {"type": "focus_window", "window": "Chrome", "maximize": True},
+                {"type": "screen_click", "x": 300, "y": 450, "button": "double"},
+                {"type": "type_text", "text": "안녕하세요"},
+                {"type": "key_press", "keys": "Enter"},
+                {"type": "wait", "ms": 50},
+            ],
+        }
+    )
+    engine.start()
+    ok, message = engine.submit_run(task["id"], trigger="manual")
+    assert ok, message
+    assert wait_done(store, task["id"]) == "success"
+
+    kinds = [call[0] for call in fake_backend.calls]
+    assert kinds == ["url", "focus", "click", "paste", "keys", "beep"] or kinds == [
+        "url", "focus", "click", "paste", "keys"
+    ]
+    assert ("click", 300, 450, "double") in fake_backend.calls
+    assert ("paste", "안녕하세요") in fake_backend.calls
 
 
-def test_interpret_kakao_result():
-    engine = Engine.__new__(Engine)
-    verdict = engine._interpret({"kakao": {"status": "warning", "message": "일부 확인"}})
-    assert verdict == ("warning", "일부 확인")
-    verdict = engine._interpret({"kakao": {"message": "끝"}})
-    assert verdict == ("success", "끝")
-    assert engine._interpret({}) is None
+def test_secret_value_is_used_but_not_logged(engine, store, fake_backend):
+    engine.secrets.set("kb_pw", "super-secret-123")
+    task = store.add(
+        {
+            "name": "비번 입력",
+            "steps": [{"type": "type_text", "secretRef": "kb_pw"}],
+        }
+    )
+    engine.start()
+    engine.submit_run(task["id"])
+    assert wait_done(store, task["id"]) == "success"
+    assert ("paste", "super-secret-123") in fake_backend.calls
+    logs = " ".join(row["m"] for row in engine.current_logs)
+    assert "super-secret-123" not in logs
+    assert "super-secret-123" not in str(store.recent_runs(5))
 
 
-def test_interpret_ui_state_and_done_flag():
-    engine = Engine.__new__(Engine)
-    assert engine._interpret({"uiState": "완료", "uiLatest": "백업 완료"}) == ("success", "백업 완료")
-    assert engine._interpret({"uiState": "확인 필요", "uiLatest": "2건"}) == ("warning", "2건")
-    assert engine._interpret({"autoDone": {"status": "error", "message": "실패"}}) == ("error", "실패")
-    assert engine._interpret({"autoDone": True}) == ("success", "완료 신호를 받았습니다.")
+def test_click_without_position_fails_with_friendly_message(engine, store):
+    task = store.add({"name": "좌표 없음", "steps": [{"type": "screen_click", "x": 0, "y": 0}]})
+    engine.start()
+    engine.submit_run(task["id"])
+    assert wait_done(store, task["id"]) == "error"
+    record = store.get(task["id"])["lastRun"]
+    assert "위치" in record["message"]
 
 
-def test_needs_login_wait_detects_step(store):
-    engine = Engine(store)
-    assert engine._needs_login_wait({"waitForLogin": False, "steps": []}) is False
-    assert engine._needs_login_wait({"steps": [{"type": "wait_for_login"}]}) is True
-    assert engine._needs_login_wait({"waitForLogin": True}) is True
+def test_missing_window_fails(engine, store):
+    task = store.add(
+        {"name": "없는 창", "steps": [{"type": "focus_window", "window": "없는창"}]}
+    )
+    engine.start()
+    engine.submit_run(task["id"])
+    assert wait_done(store, task["id"]) == "error"
 
 
-def test_download_dir_defaults_to_task_name(store, tmp_path, monkeypatch):
-    engine = Engine(store)
-    store.update_settings({"defaultDownloadDir": str(tmp_path / "DL")})
-    task = store.add({"name": "은행/거래내역", "startUrl": "https://bank.example"})
-    path = engine.download_dir_for(task)
-    assert path.exists()
-    assert path.name == "은행_거래내역"
-    assert str(path).startswith(str(tmp_path / "DL"))
+def test_pause_waits_for_continue(engine, store):
+    task = store.add(
+        {
+            "name": "일시정지",
+            "steps": [
+                {"type": "pause", "message": "로그인하고 계속", "timeoutSec": 30},
+                {"type": "wait", "ms": 30},
+            ],
+        }
+    )
+    engine.start()
+    engine.submit_run(task["id"])
+    assert wait_until(lambda: engine.pause_state.get("active"))
+    assert engine.pause_state["message"] == "로그인하고 계속"
+    assert engine.continue_pause() is True
+    assert wait_done(store, task["id"]) == "success"
 
 
-def test_unique_download_path_adds_stamp_and_counter(store, tmp_path):
-    engine = Engine(store)
+def test_pause_timeout_is_error(engine, store):
+    task = store.add(
+        {
+            "name": "일시정지 시간초과",
+            "steps": [{"type": "pause", "message": "기다림", "timeoutSec": 10}],
+        }
+    )
+    # 테스트를 빠르게 하려고 대기 시간을 직접 줄인다(정규화 하한은 10초).
+    task = store.get(task["id"])
+    task["steps"][0]["timeoutSec"] = 1
+    store._tasks[0] = task  # noqa: SLF001 - 테스트 편의
+    engine.start()
+    engine.submit_run(task["id"])
+    assert wait_until(lambda: engine.pause_state.get("active"))
+    assert wait_done(store, task["id"], timeout=6) == "error"
+
+
+def test_stop_during_wait(engine, store):
+    task = store.add({"name": "긴 대기", "steps": [{"type": "wait", "ms": 10000}]})
+    engine.start()
+    engine.submit_run(task["id"])
+    assert wait_until(lambda: engine.current is not None)
+    assert engine.stop_current() is True
+    assert wait_done(store, task["id"]) == "stopped"
+
+
+def test_scheduler_queues_due_task(store, fake_backend):
+    from datetime import datetime
+
+    engine = Engine(store, backend=fake_backend)
+    now = datetime.now()
+    task = store.add(
+        {
+            "name": "예약",
+            "steps": [{"type": "wait", "ms": 10}],
+            "schedule": {"type": "daily", "time": f"{now.hour:02d}:{now.minute:02d}"},
+        }
+    )
+    engine._tick()  # noqa: SLF001
+    assert task["id"] in engine.pending
+    assert engine.q.qsize() == 1
+
+
+def test_disabled_task_is_not_scheduled(store, fake_backend):
+    from datetime import datetime
+
+    engine = Engine(store, backend=fake_backend)
+    now = datetime.now()
+    store.add(
+        {
+            "name": "꺼진 예약",
+            "enabled": False,
+            "steps": [{"type": "wait", "ms": 10}],
+            "schedule": {"type": "daily", "time": f"{now.hour:02d}:{now.minute:02d}"},
+        }
+    )
+    engine._tick()  # noqa: SLF001
+    assert not engine.pending
+
+
+def test_type_text_with_empty_value_fails(engine, store):
+    task = store.add({"name": "빈 글자", "steps": [{"type": "type_text", "text": ""}]})
+    engine.start()
+    engine.submit_run(task["id"])
+    assert wait_done(store, task["id"]) == "error"
+    record = store.get(task["id"])["lastRun"]
+    assert "글자" in record["message"]
+
+
+def test_no_steps_is_error(engine, store):
+    task = store.add({"name": "빈 작업", "steps": []})
+    engine.start()
+    engine.submit_run(task["id"])
+    assert wait_done(store, task["id"]) == "error"
+
+
+def test_duplicate_submit_is_rejected(engine, store):
+    task = store.add({"name": "중복", "steps": [{"type": "wait", "ms": 200}]})
+    engine.submit_run(task["id"])
+    ok, message = engine.submit_run(task["id"])
+    assert ok is False
+    assert "대기" in message or "실행" in message
+
+
+def test_download_path_helpers(engine, tmp_path):
     folder = tmp_path / "out"
     folder.mkdir()
-    first = engine._unique_download_path(folder, "거래내역.xlsx")
-    assert first.name.endswith("_거래내역.xlsx")
-    first.write_bytes(b"x")
-    second = engine._unique_download_path(folder, "거래내역.xlsx")
-    assert second.name != first.name
+    target = engine._unique_download_path(folder, "거래내역.xlsx")  # noqa: SLF001
+    assert target.suffix == ".xlsx"
+    target.write_bytes(b"x")
+    second = engine._unique_download_path(folder, "거래내역.xlsx")  # noqa: SLF001
+    assert second.name != target.name
     assert "_2" in second.stem
-
-
-def test_download_path_keeps_extension(store, tmp_path):
-    engine = Engine(store)
-    target = engine._unique_download_path(tmp_path, "account list.csv")
-    assert target.suffix == ".csv"

@@ -38,21 +38,14 @@ def data_dir() -> Path:
     return path
 
 
-def profile_dir() -> Path:
-    explicit = os.environ.get("WONY_PROFILE_DIR")
-    path = Path(explicit).expanduser() if explicit else data_dir() / "browser-profile"
-    path.mkdir(parents=True, exist_ok=True)
-    return path
-
-
 def logs_dir() -> Path:
     path = data_dir() / "logs"
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
-def runs_dir() -> Path:
-    path = data_dir() / "runs"
+def thumbs_dir() -> Path:
+    path = data_dir() / "thumbs"
     path.mkdir(parents=True, exist_ok=True)
     return path
 

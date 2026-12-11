@@ -187,3 +187,229 @@ def test_open_url_without_browser_is_friendly(tmp_path, monkeypatch):
     monkeypatch.setattr(chrome, "find_browser_exe", lambda browser, env=None: None)
     with pytest.raises(RuntimeError, match="설치"):
         chrome.open_url("https://naver.com", "chrome", "Default", env={"LOCALAPPDATA": str(tmp_path)})
+
+
+# --------------------------------------------------- 주소를 연 창 앞으로 가져오기
+
+def win(hwnd: int, title: str, process: str = "chrome.exe", z: int = 0, foreground: bool = False,
+        minimized: bool = False) -> dict:
+    return {
+        "hwnd": hwnd,
+        "title": title,
+        "process": process,
+        "z": z,
+        "foreground": foreground,
+        "minimized": minimized,
+        "maximized": False,
+    }
+
+
+def test_pick_browser_window_prefers_newly_opened_window():
+    before = [win(1, "은행 - Chrome", foreground=True, z=0), win(2, "개인 - Chrome", z=1)]
+    after = [
+        win(3, "노조 - Chrome", foreground=True, z=0),  # 새로 뜬 프로필 창
+        win(2, "개인 - Chrome", z=1),
+        win(1, "은행 - Chrome", z=2),
+    ]
+    picked = chrome.pick_browser_window(before, after, "chrome.exe", "https://naver.com")
+    assert picked is not None and picked["hwnd"] == 3
+
+
+def test_pick_browser_window_prefers_window_that_came_forward():
+    # 이미 켜 둔 프로필 창에 새 탭으로 열린 경우 — 새 창은 없고 앞 창이 바뀐다.
+    before = [win(1, "개인 - Chrome", foreground=True, z=0), win(2, "노조 - Chrome", z=1)]
+    after = [win(2, "노조 - Chrome", foreground=True, z=0), win(1, "개인 - Chrome", z=1)]
+    picked = chrome.pick_browser_window(before, after, "chrome.exe", "https://naver.com")
+    assert picked is not None and picked["hwnd"] == 2
+
+
+def test_pick_browser_window_uses_title_match_when_nothing_moved():
+    before = [win(1, "네이버 - Chrome", foreground=True, z=0), win(2, "작업 목록 - Chrome", z=1)]
+    after = [
+        win(2, "jwh781101/wony-auto-runner: 자동화", z=0),
+        win(1, "네이버 - Chrome", foreground=True, z=1),
+    ]
+    picked = chrome.pick_browser_window(
+        before, after, "chrome.exe", "https://github.com/jwh781101/wony-auto-runner"
+    )
+    assert picked is not None and picked["hwnd"] == 2
+
+
+def test_pick_browser_window_keeps_minimized_window_as_candidate():
+    before = [win(1, "메모장", process="notepad.exe", foreground=True)]
+    after = [
+        win(1, "메모장", process="notepad.exe", foreground=True, z=0),
+        win(7, "은행 - Chrome", minimized=True, z=3),
+    ]
+    picked = chrome.pick_browser_window(before, after, "chrome.exe", "https://bank.example")
+    assert picked is not None and picked["hwnd"] == 7
+    assert picked["minimized"] is True
+
+
+def test_pick_browser_window_auto_accepts_other_browsers_only():
+    after = [win(1, "메모장", process="notepad.exe", foreground=True)]
+    assert chrome.pick_browser_window([], after, "", "https://naver.com") is None
+    after.append(win(2, "Whale - 네이버", process="whale.exe", foreground=True, z=0))
+    assert chrome.pick_browser_window([], after, "", "https://naver.com")["hwnd"] == 2
+
+
+def test_pick_browser_window_respects_wanted_process():
+    after = [win(2, "은행 - Edge", process="msedge.exe", foreground=True)]
+    assert chrome.pick_browser_window([], after, "chrome.exe", "https://bank.example") is None
+    assert chrome.pick_browser_window([], after, "msedge.exe", "https://bank.example")["hwnd"] == 2
+
+
+def test_pick_browser_window_handles_sparse_entries():
+    after = [
+        {"hwnd": 0, "title": "제목 없는 창"},
+        {"hwnd": 5, "title": ""},
+        {"hwnd": 6, "title": "은행 - Chrome", "process": "chrome.exe"},  # z·foreground 없음
+    ]
+    picked = chrome.pick_browser_window(None, after, "chrome.exe", "https://bank.example")
+    assert picked is not None and picked["hwnd"] == 6
+    assert chrome.pick_browser_window(None, [], "chrome.exe", "x") is None
+
+
+def test_focus_after_open_waits_then_activates_new_window():
+    before = [win(1, "기존 - Chrome", foreground=True)]
+    without_new = [win(1, "기존 - Chrome", foreground=True)]
+    with_new = [win(9, "새 탭 - Chrome", z=0), win(1, "기존 - Chrome", foreground=True, z=1)]
+    frames = [without_new, with_new]
+    sleeps: list[float] = []
+    activated: list[int] = []
+
+    def snapshot():
+        return frames.pop(0) if frames else with_new
+
+    def activate(hwnd, _item):
+        activated.append(hwnd)
+        return True
+
+    result = chrome.focus_after_open(
+        "chrome.exe", "https://naver.com", before, snapshot, activate, sleep=sleeps.append
+    )
+    assert result["ok"] is True
+    assert result["hwnd"] == 9
+    assert activated == [9]
+    assert sleeps[0] == pytest.approx(chrome.FOCUS_SETTLE)
+    assert len(sleeps) == 2  # 대기 한 번 + 창이 아직 안 떠서 다시 본 한 번
+
+
+def test_focus_after_open_skips_activation_when_already_foreground():
+    before = [win(1, "다른 창", process="notepad.exe", foreground=True)]
+    after = [win(9, "새 탭 - Chrome", foreground=True, z=0)]
+    activated: list[int] = []
+
+    result = chrome.focus_after_open(
+        "chrome.exe", "https://naver.com", before,
+        lambda: after, lambda hwnd, _item: activated.append(hwnd) or True, sleep=lambda _s: None,
+    )
+    assert result["ok"] is True
+    assert activated == []  # 이미 앞에 있으면 건드리지 않는다
+
+
+def test_focus_after_open_retries_activation_before_giving_up():
+    before: list[dict] = []
+    after = [win(9, "새 탭 - Chrome", z=0)]
+    answers = [False, True]
+
+    def activate(_hwnd, _item):
+        return answers.pop(0) if answers else False
+
+    result = chrome.focus_after_open(
+        "chrome.exe", "https://naver.com", before, lambda: after, activate, sleep=lambda _s: None
+    )
+    assert result["ok"] is True
+    assert result["attempt"] == 2
+
+
+def test_focus_after_open_reports_failure_without_raising():
+    after = [win(9, "새 탭 - Chrome", z=0)]
+    blocked = chrome.focus_after_open(
+        "chrome.exe", "https://naver.com", [],
+        lambda: after, lambda _hwnd, _item: False, sleep=lambda _s: None,
+    )
+    assert blocked["ok"] is False
+    assert "앞으로 가져오지 못했습니다" in blocked["message"]
+
+    def explode():
+        raise OSError("창 목록을 읽지 못했습니다")
+
+    missing = chrome.focus_after_open(
+        "chrome.exe", "https://naver.com", [], explode, lambda *a: True, sleep=lambda _s: None
+    )
+    assert missing["ok"] is False
+    assert "찾지 못했습니다" in missing["message"]
+
+
+def test_focus_after_open_stops_after_attempts():
+    calls: list[int] = []
+
+    def snapshot():
+        calls.append(1)
+        return []
+
+    result = chrome.focus_after_open(
+        "chrome.exe", "https://naver.com", [], snapshot, lambda *a: True,
+        attempts=3, interval=0, sleep=lambda _s: None,
+    )
+    assert result["ok"] is False
+    assert len(calls) == 3
+
+
+def _prepare_fake_chrome(tmp_path, monkeypatch):
+    local = make_user_data(tmp_path, "chrome")
+    monkeypatch.setattr(chrome, "_registry_path", lambda browser: None)
+    env = {"LOCALAPPDATA": str(local)}
+    exe = local / "Google" / "Chrome" / "Application" / "chrome.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ")
+    launched: list[list[str]] = []
+
+    class FakeProcess:
+        pid = 4242
+
+    def fake_popen(argv, **kwargs):
+        launched.append(list(argv))
+        return FakeProcess()
+
+    monkeypatch.setattr(chrome.subprocess, "Popen", fake_popen)
+    return env, exe, launched
+
+
+def test_open_url_focuses_opened_window(tmp_path, monkeypatch):
+    env, exe, launched = _prepare_fake_chrome(tmp_path, monkeypatch)
+    asked: list[tuple[str, str]] = []
+
+    def focus(process, url):
+        asked.append((process, url))
+        return {"ok": True, "hwnd": 9, "title": "새 탭 - Chrome", "message": "앞으로 가져왔습니다."}
+
+    result = chrome.open_url(
+        "https://naver.com", "chrome", "Profile 1", env=env, focus=focus
+    )
+    assert launched == [[str(exe), "--profile-directory=Profile 1", "https://naver.com"]]
+    assert asked == [("chrome.exe", "https://naver.com")]
+    assert result["ok"] is True
+    assert result["focus"]["hwnd"] == 9
+    assert "앞으로 가져왔습니다" in result["message"]
+
+
+def test_open_url_stays_successful_when_focus_fails(tmp_path, monkeypatch):
+    env, _exe, _launched = _prepare_fake_chrome(tmp_path, monkeypatch)
+
+    def broken_focus(_process, _url):
+        raise RuntimeError("포커스 실패")
+
+    result = chrome.open_url("https://naver.com", "chrome", env=env, focus=broken_focus)
+    assert result["ok"] is True
+    assert result["focus"]["ok"] is False
+    assert "앞으로 가져오지 못했습니다" in result["message"]
+
+
+def test_open_url_without_focus_keeps_old_result(tmp_path, monkeypatch):
+    env, _exe, _launched = _prepare_fake_chrome(tmp_path, monkeypatch)
+    result = chrome.open_url("https://naver.com", "chrome", env=env)
+    assert result["ok"] is True
+    assert result["focus"] is None
+    assert result["message"] == "Chrome 기본 프로필에 새 탭으로 열었습니다."

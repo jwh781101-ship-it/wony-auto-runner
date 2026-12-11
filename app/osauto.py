@@ -502,6 +502,10 @@ if IS_WINDOWS:  # pragma: no cover - Windows 전용
 
             windows: list[dict[str, Any]] = []
             own_pid = os.getpid()
+            try:
+                foreground_hwnd = int(self.user32.GetForegroundWindow() or 0)
+            except Exception:  # noqa: BLE001
+                foreground_hwnd = 0
 
             @WNDENUMPROC
             def callback(hwnd, _lparam):  # noqa: ANN001
@@ -545,6 +549,7 @@ if IS_WINDOWS:  # pragma: no cover - Windows 전용
                             "process": self._process_name(hwnd_int),
                             "minimized": bool(self.user32.IsIconic(hwnd_int)),
                             "maximized": bool(self.user32.IsZoomed(hwnd_int)),
+                            "foreground": hwnd_int == foreground_hwnd,
                         }
                     )
                 except Exception:  # noqa: BLE001 - 창 하나가 실패해도 목록은 계속
@@ -552,6 +557,10 @@ if IS_WINDOWS:  # pragma: no cover - Windows 전용
                 return True
 
             self.user32.EnumWindows(callback, 0)
+            # EnumWindows 는 화면 맨 앞(Z 순서)부터 훑기 때문에 지금 순서가 곧 겹친 순서다.
+            # 주소를 연 뒤 어느 창이 앞으로 올라왔는지 비교할 수 있게 번호를 남긴다.
+            for position, item in enumerate(windows):
+                item["z"] = position
             windows.sort(key=lambda item: item["title"].lower())
             return windows
 
@@ -589,13 +598,33 @@ if IS_WINDOWS:  # pragma: no cover - Windows 전용
                     f"'{query}' 창을 찾지 못했습니다. 지금 열려 있는 창: {titles or '(없음)'}"
                 )
             hwnd = int(target["hwnd"])
+            ok = self._activate_hwnd(hwnd, maximize=maximize)
+            return {
+                "ok": ok,
+                "hwnd": hwnd,
+                "title": target["title"],
+                "process": target.get("process") or "",
+                "maximized": bool(maximize),
+                "message": (
+                    f"'{target['title']}' 창을 앞으로 가져왔습니다."
+                    if ok
+                    else f"'{target['title']}' 창을 찾았지만 앞으로 가져오지 못했습니다. 다른 창이 전체 화면인지 확인해 주세요."
+                ),
+            }
+
+        def _activate_hwnd(self, hwnd: int, maximize: bool | None = None) -> bool:
+            """창을 앞으로 가져온다(최소화면 복원). `maximize` 가 None 이면 크기는 그대로 둔다."""
+            self._require()
+            hwnd = int(hwnd or 0)
+            if not hwnd:
+                return False
             u = self.user32
             if u.IsIconic(hwnd):
                 u.ShowWindow(hwnd, SW_RESTORE)
                 time.sleep(0.15)
-            if maximize:
+            if maximize is True:
                 u.ShowWindow(hwnd, SW_MAXIMIZE)
-            else:
+            elif maximize is False:
                 u.ShowWindow(hwnd, SW_SHOWNORMAL)
 
             foreground = u.GetForegroundWindow()
@@ -633,20 +662,9 @@ if IS_WINDOWS:  # pragma: no cover - Windows 전용
                     u.SetForegroundWindow(hwnd)
                 except Exception:  # noqa: BLE001
                     pass
-            if ok and maximize:
+            if ok and maximize is True:
                 u.ShowWindow(hwnd, SW_MAXIMIZE)
-            return {
-                "ok": ok,
-                "hwnd": hwnd,
-                "title": target["title"],
-                "process": target.get("process") or "",
-                "maximized": bool(maximize),
-                "message": (
-                    f"'{target['title']}' 창을 앞으로 가져왔습니다."
-                    if ok
-                    else f"'{target['title']}' 창을 찾았지만 앞으로 가져오지 못했습니다. 다른 창이 전체 화면인지 확인해 주세요."
-                ),
-            }
+            return ok
 
         # ---------------------------------------------------------- 화면 캡처
         def capture_thumb(self, x: int, y: int, radius: int = 70) -> str | None:
@@ -696,6 +714,26 @@ if IS_WINDOWS:  # pragma: no cover - Windows 전용
                 pass
 
         # ---------------------------------------------------------- 실행
+        def _window_snapshot(self) -> list[dict[str, Any]]:
+            """주소 열기 전후를 비교할 창 목록(앞 창·Z 순서 포함). 못 읽으면 빈 목록."""
+            try:
+                return self.list_windows()
+            except Exception as exc:  # noqa: BLE001 - 목록 실패는 포커스만 건너뛴다
+                LOG.debug("window snapshot failed: %s", exc)
+                return []
+
+        def _focus_opened_window(
+            self, process: str, url: str, before: list[dict[str, Any]]
+        ) -> dict[str, Any]:
+            """방금 연 브라우저 창을 앞으로 가져온다(최소화면 복원)."""
+            return chrome_profiles.focus_after_open(
+                str(process or ""),
+                str(url or ""),
+                before,
+                snapshot=self._window_snapshot,
+                activate=lambda hwnd, _item: self._activate_hwnd(int(hwnd), maximize=None),
+            )
+
         def open_url(
             self, url: str, browser: str = "auto", profile: str = "", profile_name: str = ""
         ) -> dict[str, Any]:
@@ -703,16 +741,29 @@ if IS_WINDOWS:  # pragma: no cover - Windows 전용
             target = str(url or "").strip()
             if not target.lower().startswith(("http://", "https://", "file://")):
                 raise RuntimeError("열 주소가 http/https 가 아닙니다: " + (target or "(비어 있음)"))
-            if str(browser or "auto").strip().lower() not in ("", "auto"):
-                # 고른 크롬/엣지 프로필 창에 새 탭으로 연다(로그인 계정 유지).
+            picked = str(browser or "auto").strip().lower()
+            # 열기 전 창 목록을 먼저 잡아 둔다 — 새로 생긴 창이나 앞으로 올라온 창을 가려낸다.
+            before = self._window_snapshot()
+            if picked not in ("", "auto"):
+                # 고른 크롬/엣지 프로필 창에 새 탭으로 열고, 그 창을 앞으로 가져온다.
                 return chrome_profiles.open_url(
-                    target, str(browser).strip().lower(), profile, profile_name
+                    target,
+                    picked,
+                    profile,
+                    profile_name,
+                    focus=lambda process, opened: self._focus_opened_window(process, opened, before),
                 )
             try:
                 os.startfile(target)  # type: ignore[attr-defined]
             except Exception:
                 webbrowser.open(target)
-            return {"ok": True, "browser": "auto", "message": "기본 브라우저에 새 탭으로 열었습니다."}
+            focused = self._focus_opened_window("", target, before)
+            message = "기본 브라우저에 새 탭으로 열었습니다."
+            if focused.get("ok"):
+                message += " 창을 앞으로 가져왔습니다."
+            elif focused.get("message"):
+                message += " " + str(focused["message"])
+            return {"ok": True, "browser": "auto", "focus": focused, "message": message}
 
         def launch_app(self, path: str, args: str = "", cwd: str = "", wait: bool = False, wait_seconds: int = 20) -> dict[str, Any]:
             target = str(path or "").strip().strip('"')

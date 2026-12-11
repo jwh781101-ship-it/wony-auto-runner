@@ -102,7 +102,9 @@ def test_list_profiles_reads_edge_same_structure(tmp_path):
     assert payload["profiles"][0]["value"] == "edge|Default"
 
 
-def test_find_browser_exe_uses_install_folders(tmp_path):
+def test_find_browser_exe_uses_install_folders(tmp_path, monkeypatch):
+    # 실제 PC 에 설치된 브라우저(레지스트리)가 끼어들지 않게 막는다.
+    monkeypatch.setattr(chrome, "_registry_path", lambda browser: None)
     env = {
         "ProgramFiles": str(tmp_path / "PF"),
         "ProgramFiles(x86)": str(tmp_path / "PF86"),
@@ -140,6 +142,7 @@ def test_build_argv_adds_profile_directory():
 
 def test_open_url_launches_selected_profile(tmp_path, monkeypatch):
     local = make_user_data(tmp_path, "chrome")
+    monkeypatch.setattr(chrome, "_registry_path", lambda browser: None)
     env = {"LOCALAPPDATA": str(local)}
     exe = local / "Google" / "Chrome" / "Application" / "chrome.exe"
     exe.parent.mkdir(parents=True)
@@ -169,6 +172,7 @@ def test_open_url_launches_selected_profile(tmp_path, monkeypatch):
 
 def test_open_url_rejects_unknown_profile(tmp_path, monkeypatch):
     local = make_user_data(tmp_path, "chrome")
+    monkeypatch.setattr(chrome, "_registry_path", lambda browser: None)
     env = {"LOCALAPPDATA": str(local)}
     exe = local / "Google" / "Chrome" / "Application" / "chrome.exe"
     exe.parent.mkdir(parents=True)
@@ -178,6 +182,8 @@ def test_open_url_rejects_unknown_profile(tmp_path, monkeypatch):
         chrome.open_url("https://naver.com", "chrome", "Profile 9", env=env)
 
 
-def test_open_url_without_browser_is_friendly(tmp_path):
+def test_open_url_without_browser_is_friendly(tmp_path, monkeypatch):
+    # 이 PC 에 크롬이 설치되어 있어도 실행하지 않도록 실행 파일 탐색을 비운다.
+    monkeypatch.setattr(chrome, "find_browser_exe", lambda browser, env=None: None)
     with pytest.raises(RuntimeError, match="설치"):
         chrome.open_url("https://naver.com", "chrome", "Default", env={"LOCALAPPDATA": str(tmp_path)})

@@ -231,7 +231,10 @@ function bindStatic() {
   $('#btnRefresh').onclick = () => refresh(true);
   $('#btnStop').onclick = stopRun;
   $('#btnContinue').onclick = continueRun;
-  $('#btnExport').onclick = exportTasks;
+  $('#btnExport').onclick = openExportModal;
+  $('#btnExportAllCheck').onclick = () => $$('#exportTaskList input[type="checkbox"]').forEach((c) => { c.checked = true; });
+  $('#btnExportNoneCheck').onclick = () => $$('#exportTaskList input[type="checkbox"]').forEach((c) => { c.checked = false; });
+  $('#btnConfirmExport').onclick = confirmExportModal;
   $('#importFile').onchange = importTasks;
   $('#btnSaveTask').onclick = saveTask;
   $('#btnDeleteTask').onclick = deleteEditingTask;
@@ -415,6 +418,7 @@ function renderTasks() {
         </div>
         <div class="task-last">${last}</div>
         <div class="menu hidden">
+          <button data-act="export-one">📤 이 작업만 내보내기</button>
           <button data-act="duplicate">📋 복사하기</button>
           <button data-act="move-up" ${index === 0 ? 'disabled' : ''}>↑ 위로</button>
           <button data-act="move-down" ${index === tasks.length - 1 ? 'disabled' : ''}>↓ 아래로</button>
@@ -499,6 +503,11 @@ async function onTaskClick(event) {
       toast('작업을 삭제했습니다.', 'ok');
       await refresh(true);
     } catch (err) { toast(err.message, 'err'); }
+    return;
+  }
+  if (act === 'export-one') {
+    card.querySelector('.menu')?.classList.add('hidden');
+    await exportTasks([task.id], task.name);
   }
 }
 
@@ -1296,21 +1305,57 @@ async function saveSettings() {
 }
 
 /* ------------------------------------------------------------ import/export/folders */
-async function exportTasks() {
+function openExportModal() {
+  const tasks = S.data?.tasks || [];
+  if (!tasks.length) {
+    toast('내보낼 작업이 아직 없습니다.', 'err');
+    return;
+  }
+  if (tasks.length === 1) {
+    exportTasks([tasks[0].id], tasks[0].name);
+    return;
+  }
+  $('#exportTaskList').innerHTML = tasks.map((t) => `
+    <label class="row" style="padding:8px 10px;border:1px solid var(--line, #e5e7eb);border-radius:10px;cursor:pointer;gap:10px;align-items:center">
+      <input type="checkbox" value="${esc(t.id)}" checked>
+      <span style="font-weight:600">${esc(t.name)}</span>
+      <span class="muted" style="font-size:12px;margin-left:auto">${(t.steps || []).length}단계</span>
+    </label>
+  `).join('');
+  openModal('exportModal');
+}
+
+async function confirmExportModal() {
+  const ids = $$('#exportTaskList input[type="checkbox"]:checked').map((c) => c.value);
+  if (!ids.length) {
+    toast('내보낼 작업을 하나 이상 선택해 주세요.', 'err');
+    return;
+  }
+  closeModal('exportModal');
+  const label = ids.length === 1
+    ? ((S.data?.tasks || []).find((t) => t.id === ids[0])?.name || '')
+    : `${ids.length}개`;
+  await exportTasks(ids, label);
+}
+
+async function exportTasks(ids = null, label = '') {
   try {
-    const res = await fetch('/api/export', { headers: { 'X-Wony-Token': token } });
+    const query = Array.isArray(ids) && ids.length ? `?ids=${encodeURIComponent(ids.join(','))}` : '';
+    const res = await fetch(`/api/export${query}`, { headers: { 'X-Wony-Token': token } });
     if (!res.ok) throw new Error('내보내기에 실패했습니다.');
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     const now = new Date();
+    const datePart = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+    const safeLabel = label ? `-${String(label).replace(/[\\/:*?"<>|]/g, '_').slice(0, 30)}` : '';
     anchor.href = url;
-    anchor.download = `wony-tasks-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}.json`;
+    anchor.download = `wony-tasks${safeLabel}-${datePart}.json`;
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
     URL.revokeObjectURL(url);
-    toast('작업을 파일로 내보냈습니다.', 'ok');
+    toast(label ? `'${label}' 작업을 파일로 내보냈습니다.` : '작업을 파일로 내보냈습니다.', 'ok');
   } catch (err) { toast(err.message, 'err'); }
 }
 

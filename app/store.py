@@ -430,9 +430,14 @@ class Store:
         return tail_jsonl(self.runs_path, limit=limit)
 
     # ------------------------------------------------------------------ import/export
-    def export_payload(self, include_secrets: bool = False) -> dict:
+    def export_payload(
+        self, include_secrets: bool = False, task_ids: list[str] | set[str] | None = None
+    ) -> dict:
+        wanted = {str(tid) for tid in task_ids} if task_ids else None
         tasks = []
         for task in self.tasks():
+            if wanted is not None and str(task.get("id") or "") not in wanted:
+                continue
             item = copy.deepcopy(task)
             item.pop("lastRun", None)
             item.pop("lastSlot", None)

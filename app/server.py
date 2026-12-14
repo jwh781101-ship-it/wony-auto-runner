@@ -194,7 +194,9 @@ class AppServer:
             return True
 
         if method == "GET" and clean == "/api/export":
-            payload = self.store.export_payload()
+            ids_raw = str(query.get("ids") or "")
+            task_ids = [s.strip() for s in ids_raw.split(",") if s.strip()] if ids_raw else None
+            payload = self.store.export_payload(task_ids=task_ids)
             data = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
             filename = f"wony-tasks-{datetime.now():%Y%m%d-%H%M}.json"
             handler.send_bytes(

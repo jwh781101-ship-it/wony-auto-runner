@@ -321,6 +321,32 @@
   </div>
 </div>
 
+<!-- ============================ 내보내기 선택 ============================ -->
+<div class="modal hidden" id="exportModal">
+  <div class="sheet narrow">
+    <header class="sheet-head">
+      <div>
+        <span class="sheet-kicker">내보내기</span>
+        <h2>어떤 작업을 내보낼까요?</h2>
+      </div>
+      <button class="icon-btn" data-close="exportModal">✕</button>
+    </header>
+    <div class="sheet-body">
+      <div class="row" style="margin-bottom:10px;gap:8px">
+        <button class="chip" id="btnExportAllCheck" type="button">모두 선택</button>
+        <button class="chip" id="btnExportNoneCheck" type="button">모두 해제</button>
+      </div>
+      <div id="exportTaskList" class="export-list" style="display:flex;flex-direction:column;gap:8px;max-height:300px;overflow:auto"></div>
+      <p class="hint" style="margin-top:12px">비밀번호 보관함에 넣은 암호는 보안상 내보내기 파일에 포함되지 않습니다.</p>
+    </div>
+    <footer class="sheet-foot">
+      <button class="btn ghost" data-close="exportModal">취소</button>
+      <div class="spacer"></div>
+      <button class="btn primary" id="btnConfirmExport">📤 선택한 작업 내보내기</button>
+    </footer>
+  </div>
+</div>
+
 <div class="toast hidden" id="toast"></div>
 
 <script>

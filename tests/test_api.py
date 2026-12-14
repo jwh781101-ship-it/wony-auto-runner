@@ -415,3 +415,15 @@ def test_editor_modal_never_closes_on_backdrop_and_warns_on_dirty(server):
     # 닫기 단추·Escape 모두 requestClose 를 거친다.
     assert "if (closer) requestClose(closer.dataset.close);" in js
     assert "if (open) requestClose(open.id);" in js
+
+
+def test_selective_export_filters_tasks(server, store):
+    t1 = store.add({"name": "작업 하나", "steps": [{"type": "wait", "ms": 1000}]})
+    t2 = store.add({"name": "작업 둘", "steps": [{"type": "wait", "ms": 2000}]})
+    status, payload = call(server, f"/api/export?ids={t2['id']}")
+    assert status == 200
+    assert [t["id"] for t in payload["tasks"]] == [t2["id"]]
+    status_all, payload_all = call(server, "/api/export")
+    assert status_all == 200
+    assert {t["id"] for t in payload_all["tasks"]} >= {t1["id"], t2["id"]}
+

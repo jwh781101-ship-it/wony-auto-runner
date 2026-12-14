@@ -35,6 +35,7 @@ STEP_TYPES = (
     "open_url",       # 🌐 주소 열기
     "focus_window",   # 🪟 창 앞으로 가져오기
     "screen_click",   # 🖱️ 화면 클릭
+    "mouse_scroll",   # 🎡 마우스 스크롤
     "type_text",      # ⌨️ 글자 입력
     "key_press",      # ⌨️ 키 입력
     "wait",           # ⏳ 기다리기
@@ -183,6 +184,17 @@ def normalize_steps(raw: Any) -> list[dict]:
             button = str(item.get("button") or "left").lower()
             step["button"] = button if button in BUTTONS else "left"
             step["thumb"] = _clean_text(item.get("thumb"), 300)
+        elif stype == "mouse_scroll":
+            step["x"] = _to_int(item.get("x"), 0, 0, 100000)
+            step["y"] = _to_int(item.get("y"), 0, 0, 100000)
+            if "delta" in item:
+                delta = _to_int(item.get("delta"), -360, -24000, 24000)
+            elif "clicks" in item:
+                delta = _to_int(item.get("clicks"), -3, -200, 200) * 120
+            else:
+                delta = -360
+            step["delta"] = delta if delta != 0 else -360
+            step["clicks"] = step["delta"] // 120
         elif stype == "type_text":
             step["text"] = _clean_text(item.get("text"), 2000)
             step["secretRef"] = _clean_text(item.get("secretRef"), 40).strip()

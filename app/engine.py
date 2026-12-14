@@ -52,6 +52,8 @@ def _step_label(step: dict) -> str:
         return "창 앞으로"
     if stype == "screen_click":
         return "화면 클릭"
+    if stype == "mouse_scroll":
+        return "마우스 스크롤"
     if stype == "type_text":
         return "글자 입력"
     if stype == "key_press":
@@ -363,6 +365,15 @@ class Engine:
             self.backend.screen_click(x, y, button)
             label = {"left": "왼쪽 클릭", "double": "더블클릭", "right": "오른쪽 클릭"}.get(button, "클릭")
             self._progress(f"🖱️ 화면 {label} ({x}, {y})")
+            return
+
+        if stype == "mouse_scroll":
+            delta = int(step.get("delta") or -360)
+            x, y = int(step.get("x") or 0), int(step.get("y") or 0)
+            self.backend.scroll(delta, x=x, y=y)
+            direction = "위로" if delta > 0 else "아래로"
+            notches = max(1, round(abs(delta) / 120))
+            self._progress(f"🎡 마우스 {direction} 스크롤 ({notches}칸)")
             return
 
         if stype == "type_text":

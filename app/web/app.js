@@ -9,6 +9,7 @@ const META = {
   open_url: { icon: '🌐', label: '주소 열기' },
   focus_window: { icon: '🪟', label: '창 앞으로' },
   screen_click: { icon: '🖱️', label: '화면 클릭' },
+  mouse_scroll: { icon: '📜', label: '마우스 스크롤' },
   type_text: { icon: '⌨️', label: '글자 입력' },
   key_press: { icon: '⏎', label: '키 입력' },
   wait: { icon: '⏳', label: '기다리기' },
@@ -124,6 +125,15 @@ function stepSummary(step) {
     case 'focus_window': return step.window ? `${step.window}${step.maximize ? ' · 최대화' : ''}` : '창을 골라 주세요';
     case 'screen_click': return (Number(step.x) || 0) === 0 && (Number(step.y) || 0) === 0
       ? '위치를 찍어 주세요' : `(${step.x}, ${step.y})`;
+    case 'mouse_scroll': {
+      const clicks = step.clicks !== undefined && step.clicks !== null
+        ? Number(step.clicks)
+        : (step.delta ? Math.round(Number(step.delta) / 120) : -3);
+      const dir = clicks < 0 ? `아래로 ${Math.abs(clicks)}칸` : `위로 ${clicks}칸`;
+      return (Number(step.x) || 0) !== 0 || (Number(step.y) || 0) !== 0
+        ? `(${step.x}, ${step.y})에서 ${dir}`
+        : dir;
+    }
     case 'type_text': {
       if (step.secretRef) return `🔒 ${step.secretRef}`;
       const text = String(step.text || '');
@@ -566,6 +576,7 @@ const INSERT_TYPES = [
   ['open_url', '🌐', '주소 열기'],
   ['focus_window', '🪟', '창 앞으로'],
   ['screen_click', '🖱️', '화면 클릭'],
+  ['mouse_scroll', '📜', '마우스 스크롤'],
   ['type_text', '⌨️', '글자 입력'],
   ['key_press', '⏎', '키 입력'],
   ['wait', '⏳', '기다리기'],
@@ -748,6 +759,30 @@ function stepCard(step, index) {
       </div>
       ${missing ? '<span class="warn-badge">아직 위치를 찍지 않았습니다 — [🎯 위치 찍기]를 눌러 주세요</span>' : `<span class="coord-badge">저장된 위치 (${Number(step.x)}, ${Number(step.y)})</span>`}
       <div class="thumb">${step.thumb ? `<img src="${esc(step.thumb)}" alt="클릭 위치 미리보기">` : '<span class="thumb-empty">위치를 찍으면 이 근처 화면이 작게 보여요.</span>'}<span class="thumb-empty">버튼을 누른 뒤 3초 안에 마우스를 클릭할 곳에 올려 두세요.</span></div>`;
+  } else if (step.type === 'mouse_scroll') {
+    const clicks = step.clicks !== undefined && step.clicks !== null
+      ? Number(step.clicks)
+      : (step.delta ? Math.round(Number(step.delta) / 120) : -3);
+    const absClicks = Math.max(1, Math.abs(clicks || -3));
+    const dir = clicks < 0 ? 'down' : 'up';
+    const hasPos = step.x !== null && step.x !== undefined && step.x !== '' && (Number(step.x) !== 0 || Number(step.y) !== 0);
+    body = `<div class="row">
+        <label class="small">방향
+          <select data-prop="scroll_dir">
+            <option value="down" ${dir === 'down' ? 'selected' : ''}>아래로 스크롤 (▼)</option>
+            <option value="up" ${dir === 'up' ? 'selected' : ''}>위로 스크롤 (▲)</option>
+          </select>
+        </label>
+        <label class="small">칸 수 (휠 회전)
+          <input class="coord" data-prop="scroll_amount" type="number" min="1" max="100" value="${absClicks}"> 칸
+        </label>
+      </div>
+      <div class="row">
+        <label class="small">X <input class="coord" data-prop="x" type="number" value="${step.x !== null && step.x !== undefined ? Number(step.x) : ''}" placeholder="마우스 위치"></label>
+        <label class="small">Y <input class="coord" data-prop="y" type="number" value="${step.y !== null && step.y !== undefined ? Number(step.y) : ''}" placeholder="마우스 위치"></label>
+        <button class="pick-btn" data-act="pick">🎯 위치 찍기 (3초)</button>
+      </div>
+      <p class="hint">X, Y를 비워두면 현재 마우스 커서가 있는 위치에서 휠을 굴립니다.</p>`;
   } else if (step.type === 'type_text') {
     const secrets = S.data?.secrets || [];
     const secretMode = Boolean(step.secretRef) || step._secretMode;
@@ -942,8 +977,21 @@ function onStepInput(event) {
     renderSteps();
     return;
   }
+  if (prop === 'scroll_dir' || prop === 'scroll_amount') {
+    const card = input.closest('.step');
+    const dir = card.querySelector('[data-prop="scroll_dir"]')?.value || 'down';
+    const amt = Math.max(1, Math.min(100, Math.round(Number(card.querySelector('[data-prop="scroll_amount"]')?.value) || 3)));
+    step.clicks = dir === 'down' ? -amt : amt;
+    step.delta = step.clicks * 120;
+    if (event.type === 'change') renderSteps();
+    return;
+  }
   if (prop === 'x' || prop === 'y') {
-    step[prop] = Math.max(0, Math.round(Number(input.value) || 0));
+    if (step.type === 'mouse_scroll' && input.value.trim() === '') {
+      step[prop] = null;
+    } else {
+      step[prop] = Math.max(0, Math.round(Number(input.value) || 0));
+    }
     if (event.type === 'change') renderSteps();
     return;
   }
@@ -1120,6 +1168,7 @@ function newStep(type) {
     case 'open_url': return { ...base, url: '', browser: 'auto', profile: '', profileName: '' };
     case 'focus_window': return { ...base, window: '', maximize: true };
     case 'screen_click': return { ...base, x: 0, y: 0, button: 'left' };
+    case 'mouse_scroll': return { ...base, clicks: -3, delta: -360, x: null, y: null };
     case 'type_text': return { ...base, text: '', secretRef: '', method: 'paste' };
     case 'key_press': return { ...base, keys: 'Enter' };
     case 'wait': return { ...base, ms: 3000 };

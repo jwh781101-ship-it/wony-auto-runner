@@ -36,6 +36,10 @@ class FakeBackend:
         self.calls.append(("click", x, y, button))
         return {"ok": True, "x": x, "y": y, "button": button}
 
+    def scroll(self, delta=-360, x=None, y=None):
+        self.calls.append(("scroll", delta, x, y))
+        return {"ok": True, "delta": delta}
+
     def type_text(self, text, interval_ms=12):
         self.calls.append(("type", text))
         return {"ok": True, "length": len(text)}

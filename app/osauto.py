@@ -34,6 +34,7 @@ MOUSEEVENTF_RIGHTDOWN = 0x0008
 MOUSEEVENTF_RIGHTUP = 0x0010
 MOUSEEVENTF_MIDDLEDOWN = 0x0020
 MOUSEEVENTF_MIDDLEUP = 0x0040
+MOUSEEVENTF_WHEEL = 0x0800
 
 SW_HIDE = 0
 SW_SHOWNORMAL = 1
@@ -142,6 +143,9 @@ class Backend:
         raise NotImplementedError
 
     def screen_click(self, x: int, y: int, button: str = "left") -> dict[str, Any]:
+        raise NotImplementedError
+
+    def scroll(self, delta: int = -360, x: int | None = None, y: int | None = None) -> dict[str, Any]:
         raise NotImplementedError
 
     def type_text(self, text: str, interval_ms: int = 12) -> dict[str, Any]:
@@ -368,6 +372,25 @@ if IS_WINDOWS:  # pragma: no cover - Windows 전용
                 self.user32.mouse_event(down, 0, 0, 0, 0)
                 self.user32.mouse_event(up, 0, 0, 0, 0)
                 time.sleep(0.08)
+
+        def scroll(self, delta: int = -360, x: int | None = None, y: int | None = None) -> dict[str, Any]:
+            self._require()
+            px = int(x or 0)
+            py = int(y or 0)
+            if px > 0 or py > 0:
+                self.user32.SetCursorPos(px, py)
+                time.sleep(0.06)
+            total = int(delta or -360)
+            sign = 1 if total >= 0 else -1
+            remaining = abs(total)
+            while remaining > 0:
+                chunk = min(120, remaining) * sign
+                dw = ctypes.c_uint32(chunk).value
+                self.user32.mouse_event(MOUSEEVENTF_WHEEL, 0, 0, dw, 0)
+                remaining -= abs(chunk)
+                if remaining > 0:
+                    time.sleep(0.015)
+            return {"ok": True, "delta": total, "x": px, "y": py}
 
         # ---------------------------------------------------------- 키보드
         def type_text(self, text: str, interval_ms: int = 12) -> dict[str, Any]:
@@ -805,6 +828,9 @@ else:  # pragma: no cover - 개발/테스트 환경
         def screen_click(self, x: int, y: int, button: str = "left") -> dict[str, Any]:
             raise self._fail()
 
+        def scroll(self, delta: int = -360, x: int | None = None, y: int | None = None) -> dict[str, Any]:
+            raise self._fail()
+
         def type_text(self, text: str, interval_ms: int = 12) -> dict[str, Any]:
             raise self._fail()
 
@@ -841,6 +867,9 @@ class NullBackend(Backend):
 
     def screen_click(self, x: int, y: int, button: str = "left") -> dict[str, Any]:
         raise RuntimeError("화면 클릭은 Windows PC 에서만 동작합니다.")
+
+    def scroll(self, delta: int = -360, x: int | None = None, y: int | None = None) -> dict[str, Any]:
+        raise RuntimeError("마우스 스크롤은 Windows PC 에서만 동작합니다.")
 
     def type_text(self, text: str, interval_ms: int = 12) -> dict[str, Any]:
         raise RuntimeError("키보드 입력은 Windows PC 에서만 동작합니다.")

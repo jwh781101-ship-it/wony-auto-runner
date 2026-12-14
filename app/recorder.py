@@ -114,6 +114,8 @@ class EventCompiler:
         self.finished = False
         self.overflow = False
         self._pending: list[str] = []
+        self._pending_scroll: dict[str, Any] | None = None
+        self._last_scroll_at: float | None = None
         self._last_char_at: float | None = None
         self._last_at: float | None = None
         self._last_click: tuple[int, int, float, int] | None = None
@@ -141,11 +143,13 @@ class EventCompiler:
 
     @property
     def step_count(self) -> int:
-        return len(self.steps) + (1 if self._pending else 0)
+        return len(self.steps) + (1 if self._pending else 0) + (1 if self._pending_scroll else 0)
 
     def snapshot(self) -> list[dict[str, Any]]:
-        """지금까지의 단계(아직 묶이는 중인 글자 포함) — 실시간 미리보기용."""
+        """지금까지의 단계(아직 묶이는 중인 글자·스크롤 포함) — 실시간 미리보기용."""
         steps = list(self.steps)
+        if self._pending_scroll:
+            steps.append(self._make_scroll_step(self._pending_scroll))
         if self._pending:
             steps.append(
                 {
@@ -176,6 +180,7 @@ class EventCompiler:
         mode = (button or "left").strip().lower()
         if mode not in ("left", "right", "double"):
             mode = "left"
+        self.flush_scroll(at=self._last_scroll_at)
         self.flush(at=self._last_char_at if self._last_char_at is not None else moment)
 
         # 짧은 간격·같은 자리 두 번째 클릭은 더블클릭으로 합친다.
@@ -214,6 +219,7 @@ class EventCompiler:
         if self.finished or not text:
             return False
         moment = self._now(at)
+        self.flush_scroll(at=self._last_scroll_at)
         if self._pending and self._last_char_at is not None:
             gap_ms = (moment - self._last_char_at) * 1000.0
             if gap_ms >= MIN_GAP_MS:  # 오래 멈췄으면 앞 묶음을 끊는다
@@ -236,6 +242,7 @@ class EventCompiler:
             self.finished = True
             return "finished"
         moment = self._now(at)
+        self.flush_scroll(at=self._last_scroll_at)
         self.flush(at=self._last_char_at if self._last_char_at is not None else moment)
         self._maybe_wait(moment)
         self._push({"type": "key_press", "keys": text, "description": "", "enabled": True})
@@ -246,8 +253,78 @@ class EventCompiler:
     def finish(self, at: float | None = None) -> list[dict[str, Any]]:
         """녹화 종료 — 묶이던 글자를 마저 넣고 단계 목록을 돌려준다."""
         self.finished = True
+        self.flush_scroll(at=self._last_scroll_at)
         self.flush(at=self._last_char_at if self._last_char_at is not None else self._now(at))
         return list(self.steps)
+
+    def scroll(
+        self,
+        delta: int,
+        x: int = 0,
+        y: int = 0,
+        window_title: str = "",
+        at: float | None = None,
+    ) -> bool:
+        """마우스 휠 스크롤. 연속된 휠은 하나의 스크롤 단계로 묶는다."""
+        if self.finished or not delta:
+            return False
+        if is_own_window(window_title):
+            return False
+        moment = self._now(at)
+        self.flush(at=self._last_char_at if self._last_char_at is not None else moment)
+
+        direction = "up" if delta > 0 else "down"
+        if (
+            self._pending_scroll
+            and self._pending_scroll.get("direction") == direction
+            and self._last_scroll_at is not None
+            and (moment - self._last_scroll_at) * 1000.0 <= 1000.0
+        ):
+            self._pending_scroll["delta"] += int(delta)
+            self._last_scroll_at = moment
+            self._last_at = moment
+            return True
+
+        self.flush_scroll(at=self._last_scroll_at)
+        self._maybe_wait(moment)
+        self._pending_scroll = {
+            "direction": direction,
+            "delta": int(delta),
+            "x": int(x or 0),
+            "y": int(y or 0),
+            "window": str(window_title or ""),
+        }
+        self._last_scroll_at = moment
+        self._last_at = moment
+        self._last_click = None
+        return True
+
+    def flush_scroll(self, at: float | None = None) -> None:
+        if not self._pending_scroll:
+            return
+        step = self._make_scroll_step(self._pending_scroll)
+        self._pending_scroll = None
+        self._push(step)
+        if at is not None:
+            self._last_at = float(at)
+        self._last_scroll_at = None
+        self._last_click = None
+
+    def _make_scroll_step(self, item: dict[str, Any]) -> dict[str, Any]:
+        delta = int(item.get("delta") or -360)
+        direction = "위로" if delta > 0 else "아래로"
+        notches = max(1, round(abs(delta) / 120))
+        label = window_label(item.get("window", ""))
+        desc = f"{label}에서 {direction} {notches}칸 스크롤" if label else f"{direction} {notches}칸 스크롤"
+        return {
+            "type": "mouse_scroll",
+            "x": int(item.get("x") or 0),
+            "y": int(item.get("y") or 0),
+            "delta": delta,
+            "clicks": delta // 120,
+            "description": desc,
+            "enabled": True,
+        }
 
     def flush(self, at: float | None = None) -> None:
         if not self._pending:
@@ -289,6 +366,7 @@ WM_LBUTTONUP = 0x0202
 WM_LBUTTONDBLCLK = 0x0203
 WM_RBUTTONDOWN = 0x0204
 WM_RBUTTONUP = 0x0205
+WM_MOUSEWHEEL = 0x020A
 WM_KEYDOWN = 0x0100
 WM_KEYUP = 0x0101
 WM_SYSKEYDOWN = 0x0104
@@ -472,12 +550,19 @@ class WindowsInputHook:
 
     def _on_mouse(self, n_code: int, w_param: int, l_param: int) -> int:  # pragma: no cover - Windows 전용
         try:
-            if n_code >= 0 and w_param in (WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_LBUTTONDBLCLK):
+            if n_code >= 0:
                 info = ctypes.cast(l_param, ctypes.POINTER(_MSLLHOOKSTRUCT)).contents
-                if not (int(info.flags) & LLMHF_INJECTED):
+                injected = bool(int(info.flags) & LLMHF_INJECTED)
+                if not injected:
                     x, y = int(info.pt.x), int(info.pt.y)
-                    button = "right" if w_param == WM_RBUTTONDOWN else "left"
-                    self.compiler.click(x, y, button, self._window_title_at(x, y))
+                    if w_param in (WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_LBUTTONDBLCLK):
+                        button = "right" if w_param == WM_RBUTTONDOWN else "left"
+                        self.compiler.click(x, y, button, self._window_title_at(x, y))
+                    elif w_param == WM_MOUSEWHEEL:
+                        raw = (int(info.mouseData) >> 16) & 0xFFFF
+                        delta = ctypes.c_short(raw).value
+                        if delta != 0:
+                            self.compiler.scroll(delta, x, y, self._window_title_at(x, y))
         except Exception as exc:  # noqa: BLE001 - 훅 안에서는 조용히 넘어간다
             LOG.debug("record mouse hook error: %s", exc)
         return self._next(n_code, w_param, l_param)

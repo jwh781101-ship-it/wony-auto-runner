@@ -330,3 +330,38 @@ def test_recorder_survives_open_url_failure(fake_backend):
     assert result["ok"] is True  # 주소 열기 실패는 녹화를 막지 않는다
     assert "열지 못했습니다" in recorder.status()["message"]
     recorder.stop()
+
+
+# ------------------------------------------------------------------ 마우스 스크롤
+def test_scroll_accumulates_and_creates_step():
+    comp = compiler()
+    # 휠 아래로 2번 (-120씩 2번 = -240)
+    comp.scroll(-120, 100, 200, at=0.5)
+    comp.scroll(-120, 105, 202, at=0.8)
+    # 1.5초 뒤 다른 클릭 -> 스크롤 flush
+    comp.click(300, 400, "left", at=2.0)
+    steps = comp.finish()
+    types = [s["type"] for s in steps]
+    assert types == ["mouse_scroll", "wait", "screen_click"]
+    scroll_step = steps[0]
+    assert scroll_step["type"] == "mouse_scroll"
+    assert scroll_step["delta"] == -240
+    assert scroll_step["clicks"] == -2
+    assert scroll_step["x"] == 100
+    assert scroll_step["y"] == 200
+
+
+def test_scroll_direction_change_splits_steps():
+    comp = compiler()
+    # 아래로 (-360)
+    comp.scroll(-360, 100, 200, at=0.5)
+    # 바로 위로 (+240)
+    comp.scroll(240, 100, 200, at=0.7)
+    steps = comp.finish()
+    types = [s["type"] for s in steps]
+    assert types == ["mouse_scroll", "mouse_scroll"]
+    assert steps[0]["delta"] == -360
+    assert steps[0]["clicks"] == -3
+    assert steps[1]["delta"] == 240
+    assert steps[1]["clicks"] == 2
+

@@ -228,3 +228,21 @@ def test_open_url_auto_is_the_default(engine, store, fake_backend):
     engine.submit_run(task["id"])
     assert wait_done(store, task["id"]) == "success"
     assert ("url", "https://a.com", "auto", "") in fake_backend.calls
+
+
+def test_mouse_scroll_step(engine, store, fake_backend):
+    task = store.add(
+        {
+            "name": "스크롤 테스트",
+            "steps": [
+                {"type": "mouse_scroll", "clicks": -5, "x": 500, "y": 600},
+                {"type": "mouse_scroll", "delta": 360, "x": 0, "y": 0},
+            ],
+        }
+    )
+    engine.start()
+    engine.submit_run(task["id"])
+    assert wait_done(store, task["id"]) == "success"
+    assert ("scroll", -600, 500, 600) in fake_backend.calls
+    assert ("scroll", 360, 0, 0) in fake_backend.calls
+

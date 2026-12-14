@@ -502,8 +502,14 @@ main { max-width: 1120px; margin: 0 auto; padding: 28px clamp(16px, 4vw, 36px) 6
 .palette-btn b { font-size: 12.5px; }
 .palette-btn small { font-size: 10.5px; color: var(--muted); }
 .palette-btn.subtle { border-style: solid; border-color: var(--line); background: #fbfcff; }
+.palette-btn.highlight-rec { border-style: solid; border-color: #ffcdcd; background: #fff5f5; }
+.palette-btn.highlight-rec b { color: #c2262b; }
+.palette-btn.highlight-rec:hover { border-color: #ff9f9f; background: #ffecec; }
 
-.empty-steps { text-align: center; padding: 20px; border: 2px dashed var(--line-strong); border-radius: 12px; color: var(--muted); font-size: 13px; }
+.empty-steps { text-align: center; padding: 24px 20px; border: 2px dashed var(--line-strong); border-radius: 12px; color: var(--muted); font-size: 13px; }
+.empty-steps .empty-art { font-size: 28px; margin-bottom: 6px; }
+.empty-steps b { display: block; font-size: 14.5px; color: var(--text); margin-bottom: 4px; }
+.empty-steps p { margin: 0 0 12px; line-height: 1.5; }
 
 .schedule-box { margin-top: 24px; padding: 18px; border-radius: var(--r-md); background: #f7f9ff; border: 1px solid #e2e8fb; }
 .schedule-box .block-head { margin-top: 0; }

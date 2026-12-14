@@ -210,6 +210,8 @@ function bindStatic() {
   $('#btnRecord').onclick = () => openRecord(false);
   $('#btnRecord2').onclick = () => openRecord(false);
   $('#btnRecordAdd').onclick = () => openRecord(true);
+  $('#btnRecordEmpty').onclick = () => openRecord(true);
+  $('#btnRecordPalette').onclick = () => openRecord(true);
   $('#btnStartRecord').onclick = startRecording;
   $('#btnStopRecord').onclick = stopRecording;
   $('#btnHow').onclick = () => openModal('howModal');
@@ -263,7 +265,7 @@ function bindStatic() {
 
   $('#taskList').addEventListener('click', onTaskClick);
   $('#taskList').addEventListener('change', onTaskToggle);
-  $$('.palette-btn').forEach((button) => {
+  $$('.palette-btn[data-add]').forEach((button) => {
     button.onclick = () => {
       if (!S.editor) return;
       S.editor.steps.push(newStep(button.dataset.add));

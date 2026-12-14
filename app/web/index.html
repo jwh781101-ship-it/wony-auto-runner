@@ -160,10 +160,14 @@
       <p class="hint">⠿ 끌어서 순서 바꾸기 · 사이 ＋ 로 그 자리에 추가</p>
       <div id="stepList" class="step-list"></div>
       <div id="emptySteps" class="empty-steps">
-        <p>아래 버튼을 눌러 첫 단계를 추가하세요.</p>
+        <div class="empty-art">🎬</div>
+        <b>아직 등록된 단계가 없습니다</b>
+        <p>평소 하던 조작을 마우스와 키보드로 그대로 기록해 채우거나,<br>아래 버튼을 눌러 단계를 하나씩 추가할 수 있습니다.</p>
+        <button class="btn rec" id="btnRecordEmpty" type="button">🔴 행동 녹화로 단계 채우기</button>
       </div>
 
       <div class="palette">
+        <button class="palette-btn highlight-rec" id="btnRecordPalette" type="button"><span>🔴</span><b>행동 녹화</b><small>마우스·키보드 기록</small></button>
         <button class="palette-btn" data-add="open_url"><span>🌐</span><b>주소 열기</b><small>크롬에 새 탭으로</small></button>
         <button class="palette-btn" data-add="focus_window"><span>🪟</span><b>창 앞으로</b><small>크롬·카톡 맨 앞으로</small></button>
         <button class="palette-btn" data-add="screen_click"><span>🖱️</span><b>화면 클릭</b><small>위치만 찍으면 끝</small></button>

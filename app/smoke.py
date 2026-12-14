@@ -109,6 +109,43 @@ def run_smoke(port: int = 8799, out_path: str | None = None, timeout: int = 120)
         finished = _wait_for(lambda: _task_status(server, pause_id), timeout=20)
         record("pause run success", finished == "success", f"status={finished}")
 
+        # 2-1) 녹화 API — 가짜 훅으로 시작·기록·중지 흐름을 확인한다.
+        #      (주소를 비워 두어 실제 브라우저가 뜨지 않게 한다)
+        class _FakeRecordHook:
+            def __init__(self, compiler, on_finish=None):
+                self.compiler = compiler
+                self.on_finish = on_finish
+
+            def start(self):
+                return True
+
+            def stop(self):
+                return None
+
+        server.recorder.hook_factory = _FakeRecordHook
+        status, rec = _http_json(
+            f"http://127.0.0.1:{server.port}/api/record/start",
+            server.token,
+            {"recordWaits": False},
+        )
+        started = status == 200 and rec.get("ok") is True
+        hook = server.recorder.hook
+        if hook is not None:
+            hook.compiler.click(30, 40, "left", "Chrome")
+            hook.compiler.char("smoke")
+        status, stopped = _http_json(
+            f"http://127.0.0.1:{server.port}/api/record/stop", server.token, {}
+        )
+        record(
+            "record api",
+            started
+            and stopped.get("ok") is True
+            and [step.get("type") for step in stopped.get("steps") or []] == ["screen_click", "type_text"],
+            f"steps={len(stopped.get('steps') or [])}",
+        )
+        status, rec_status = _http(f"http://127.0.0.1:{server.port}/api/record/status", server.token)
+        record("record status", status == 200 and rec_status.get("active") is False and rec_status.get("finished") is True)
+
         # 3) 비밀번호 보관함 — 값은 조회에 나오지 않아야 한다.
         status, body = _http_json(
             f"http://127.0.0.1:{server.port}/api/secrets",

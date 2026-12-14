@@ -19,6 +19,7 @@ from . import chrome as chrome_profiles
 from . import osauto
 from . import schedule as sched
 from .engine import Engine, engine_info
+from .recorder import Recorder
 from .paths import IS_WINDOWS, data_dir, default_download_root, logs_dir, resource, thumbs_dir
 from .store import Store, parse_import_bytes
 from .templates import get_template, list_templates
@@ -110,6 +111,7 @@ class AppServer:
         self.port = port
         self.on_quit = on_quit
         self.token = secrets.token_urlsafe(18)
+        self.recorder = Recorder(backend=engine.backend)
         self.httpd: ThreadingHTTPServer | None = None
         self.thread: threading.Thread | None = None
         self.started_at = iso()
@@ -125,6 +127,10 @@ class AppServer:
         LOG.info("dashboard: http://127.0.0.1:%s", self.port)
 
     def stop(self) -> None:
+        try:
+            self.recorder.stop(reason="quit")
+        except Exception:  # noqa: BLE001 - 녹화 정리 실패가 종료를 막지 않는다
+            pass
         if self.httpd:
             try:
                 self.httpd.shutdown()
@@ -167,6 +173,7 @@ class AppServer:
             "secrets": self.engine.secrets.list(),
             "templates": list_templates(),
             "engine": engine_info(self.engine),
+            "recorder": self.recorder.status(),
             "tasks": tasks,
             "runs": self.store.recent_runs(40),
         }
@@ -254,6 +261,27 @@ class AppServer:
                 handler.send_json({"ok": True, "windows": windows})
             except Exception as exc:  # noqa: BLE001
                 handler.send_json({"ok": False, "windows": [], "message": str(exc)})
+            return True
+
+        if method == "GET" and clean == "/api/record/status":
+            handler.send_json(self.recorder.status())
+            return True
+
+        if method == "POST" and clean == "/api/record/start":
+            data = self._json_body(body)
+            result = self.recorder.start(
+                url=normalize_url(str(data.get("url") or "")),
+                browser=str(data.get("browser") or "auto"),
+                profile=str(data.get("profile") or ""),
+                profile_name=str(data.get("profileName") or ""),
+                record_waits=bool(data.get("recordWaits", True)),
+                append=bool(data.get("append")),
+            )
+            handler.send_json(result)
+            return True
+
+        if method == "POST" and clean == "/api/record/stop":
+            handler.send_json(self.recorder.stop(reason="manual"))
             return True
 
         if method == "GET" and clean == "/api/pointer":

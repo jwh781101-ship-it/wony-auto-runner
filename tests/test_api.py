@@ -274,3 +274,144 @@ def test_editor_supports_drag_reorder_and_between_insert(server):
     assert "step-insert" in js and "insert-men" in js
     assert "＋ 여기에 단계 추가" in js
     assert "drop-before" in css and "insert-menu" in css
+
+
+# ------------------------------------------------------------------ v3.1.0 녹화
+class FakeHook:
+    """Windows 없이 녹화 API 를 검증하는 가짜 전역 훅."""
+
+    def __init__(self, compiler, on_finish=None):
+        self.compiler = compiler
+        self.on_finish = on_finish
+        self.started = False
+        self.stopped = False
+
+    def start(self):
+        self.started = True
+        return True
+
+    def stop(self):
+        self.stopped = True
+
+
+def test_record_api_roundtrip(server):
+    """ 녹화 시작 → 클릭·글자·Enter 기록 → 중지 → 단계 반환."""
+    from app.recorder import Recorder
+
+    server.recorder = Recorder(backend=server.engine.backend, hook_factory=FakeHook)
+    status, started = call(
+        server,
+        "/api/record/start",
+        "POST",
+        {"url": "bank.example", "browser": "auto", "recordWaits": False},
+    )
+    assert status == 200
+    assert started["ok"] is True
+    assert started["active"] is True
+    assert started["session"] == 1
+    assert ("url", "https://bank.example", "auto", "") in server.engine.backend.calls
+    hook = server.recorder.hook
+    assert hook is not None and hook.started is True
+
+    hook.compiler.click(640, 480, "left", "국민은행 - Chrome")
+    hook.compiler.char("1234")
+    hook.compiler.key("Enter")
+
+    status, live = call(server, "/api/record/status")
+    assert status == 200
+    assert live["active"] is True
+    assert live["stepCount"] >= 2
+
+    status, state = call(server, "/api/state")
+    assert status == 200
+    assert state["recorder"]["active"] is True
+    assert state["recorder"]["session"] == 1
+
+    status, stopped = call(server, "/api/record/stop", "POST")
+    assert status == 200
+    assert stopped["ok"] is True
+    assert hook.stopped is True
+    types = [step["type"] for step in stopped["steps"]]
+    assert types == ["open_url", "screen_click", "type_text", "key_press"]
+    assert stopped["steps"][0]["url"] == "https://bank.example"
+    assert stopped["steps"][1]["description"] == "Chrome에서 (640, 480) 클릭"
+    assert stopped["steps"][3]["keys"] == "Enter"
+
+    status, after = call(server, "/api/state")
+    assert after["recorder"]["active"] is False
+    assert after["recorder"]["finished"] is True
+    assert len(after["recorder"]["steps"]) == 4
+
+
+def test_record_api_rejects_second_start(server):
+    from app.recorder import Recorder
+
+    server.recorder = Recorder(backend=server.engine.backend, hook_factory=FakeHook)
+    assert call(server, "/api/record/start", "POST", {})[1]["ok"] is True
+    status, again = call(server, "/api/record/start", "POST", {})
+    assert status == 200
+    assert again["ok"] is False
+    assert "이미 녹화 중" in again["message"]
+    call(server, "/api/record/stop", "POST")
+
+
+def test_record_api_keeps_append_flag(server):
+    from app.recorder import Recorder
+
+    server.recorder = Recorder(backend=server.engine.backend, hook_factory=FakeHook)
+    status, started = call(server, "/api/record/start", "POST", {"append": True})
+    assert started["ok"] is True
+    assert started["append"] is True
+    status, stopped = call(server, "/api/record/stop", "POST")
+    assert stopped["append"] is True
+
+
+def test_record_steps_save_as_one_task(server, store):
+    """녹화 결과를 그대로 POST /api/tasks 하면 하나의 작업으로 저장된다."""
+    from app.recorder import Recorder
+
+    server.recorder = Recorder(backend=server.engine.backend, hook_factory=FakeHook)
+    call(server, "/api/record/start", "POST", {"url": "https://example.com"})
+    server.recorder.hook.compiler.click(10, 20, "left", "Chrome")
+    server.recorder.hook.compiler.char("검색어")
+    status, stopped = call(server, "/api/record/stop", "POST")
+    status, created = call(
+        server, "/api/tasks", "POST", {"name": "녹화 작업", "steps": stopped["steps"]}
+    )
+    assert status == 200
+    task = created["task"]
+    assert [step["type"] for step in task["steps"]] == ["open_url", "screen_click", "type_text"]
+    assert store.get(task["id"])["name"] == "녹화 작업"
+
+
+def test_dashboard_has_record_buttons_and_modal(server):
+    base = f"http://127.0.0.1:{server.port}"
+    with urllib.request.urlopen(f"{base}/", timeout=10) as response:
+        html = response.read().decode("utf-8")
+    with urllib.request.urlopen(f"{base}/app.js", timeout=10) as response:
+        js = response.read().decode("utf-8")
+    with urllib.request.urlopen(f"{base}/styles.css", timeout=10) as response:
+        css = response.read().decode("utf-8")
+    assert "btnRecord" in html and "btnRecord2" in html and "btnRecordAdd" in html
+    assert "🔴 녹화로 만들기" in html and "🔴 녹화해서 추가" in html
+    assert 'id="recordModal"' in html and 'id="recordBar"' in html
+    assert "시작할 인터넷 주소" in html and 'id="rWaits"' in html
+    assert "[F9]" in html and "녹화 끝내기" in html
+    assert "/api/record/start" in js and "/api/record/stop" in js
+    assert "syncRecorder" in js and "applyRecorded" in js
+    assert ".record-bar" in css and ".record-dot" in css
+
+
+def test_editor_modal_never_closes_on_backdrop_and_warns_on_dirty(server):
+    """편집·설정·녹화 창은 바깥 클릭으로 닫히지 않고, 수정 뒤 닫으면 한 번 확인한다."""
+    with urllib.request.urlopen(f"http://127.0.0.1:{server.port}/app.js", timeout=10) as response:
+        js = response.read().decode("utf-8")
+    # 예전의 '모든 모달 바깥 클릭 닫기' 코드는 사라졌다.
+    assert "if (event.target.classList.contains('modal')) closeModal(event.target.id);" not in js
+    assert "const BACKDROP_CLOSE = new Set(['howModal']);" in js
+    assert "requestClose" in js
+    assert "저장하지 않은 변경 사항이 있습니다. 닫을까요?" in js
+    assert "S.editorDirty" in js and "markDirty()" in js
+    # 닫기 단추·Escape 모두 requestClose 를 거친다.
+    assert "if (closer) requestClose(closer.dataset.close);" in js
+    assert "if (open) requestClose(open.id);" in js

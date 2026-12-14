@@ -22,13 +22,23 @@ const S = {
   data: null,
   editingId: null,
   editor: null,
+  editorDirty: false,
   windows: [],
   profiles: [],
   profilesMessage: '',
   polling: false,
   picking: false,
   toastTimer: null,
+  recorder: null,
+  recording: false,
+  recordSession: 0,
+  recordHandled: 0,
+  recordAppend: false,
 };
+
+/* 바깥(backdrop)을 눌렀을 때 닫히는 모달은 사용법 하나뿐이다.
+   편집·설정·녹화 창은 작업 내용을 잃지 않도록 바깥 클릭으로 닫지 않는다. */
+const BACKDROP_CLOSE = new Set(['howModal']);
 
 /* ------------------------------------------------------------ helpers */
 function esc(value) {
@@ -72,6 +82,11 @@ function toast(message, kind = '') {
   el.className = `toast ${kind}`.trim();
   clearTimeout(S.toastTimer);
   S.toastTimer = setTimeout(() => el.classList.add('hidden'), 3600);
+}
+
+/* 편집 창에서 값을 하나라도 바꿨으면 true — 닫기 전에 한 번 물어 본다. */
+function markDirty() {
+  if (S.editor) S.editorDirty = true;
 }
 
 async function api(path, options = {}) {
@@ -192,6 +207,11 @@ function bindStatic() {
   $('#btnNew').onclick = () => openEditor(null);
   $('#btnNew2').onclick = () => openEditor(null);
   $('#btnNew3').onclick = () => openEditor(null);
+  $('#btnRecord').onclick = () => openRecord(false);
+  $('#btnRecord2').onclick = () => openRecord(false);
+  $('#btnRecordAdd').onclick = () => openRecord(true);
+  $('#btnStartRecord').onclick = startRecording;
+  $('#btnStopRecord').onclick = stopRecording;
   $('#btnHow').onclick = () => openModal('howModal');
   $('#btnHow2').onclick = () => openModal('howModal');
   $('#btnSettings').onclick = openSettings;
@@ -216,10 +236,12 @@ function bindStatic() {
       insertStepAt(insertPick.dataset.insertType, insertPick.dataset.at);
     }
     const closer = event.target.closest('[data-close]');
-    if (closer) closeModal(closer.dataset.close);
+    if (closer) requestClose(closer.dataset.close);
     const opener = event.target.closest('[data-open]');
     if (opener) openFolder(opener.dataset.open);
-    if (event.target.classList.contains('modal')) closeModal(event.target.id);
+    if (event.target.classList.contains('modal') && BACKDROP_CLOSE.has(event.target.id)) {
+      requestClose(event.target.id);
+    }
   });
 
   $('#exampleBar').addEventListener('click', async (event) => {
@@ -245,6 +267,7 @@ function bindStatic() {
     button.onclick = () => {
       if (!S.editor) return;
       S.editor.steps.push(newStep(button.dataset.add));
+      markDirty();
       renderSteps();
       const cards = $$('.step');
       const last = cards[cards.length - 1];
@@ -261,10 +284,10 @@ function bindStatic() {
   $('#scheduleTypes').addEventListener('click', onScheduleType);
   $('#scheduleDetail').addEventListener('input', onScheduleDetail);
   $('#scheduleDetail').addEventListener('click', onScheduleDetailClick);
-  $('#fName').addEventListener('input', () => { if (S.editor) S.editor.name = $('#fName').value; });
-  $('#fNote').addEventListener('input', () => { if (S.editor) S.editor.note = $('#fNote').value; });
+  $('#fName').addEventListener('input', () => { if (S.editor) { S.editor.name = $('#fName').value; markDirty(); } });
+  $('#fNote').addEventListener('input', () => { if (S.editor) { S.editor.note = $('#fNote').value; markDirty(); } });
   $('#fTimeout').addEventListener('input', () => {
-    if (S.editor) S.editor.timeoutSeconds = Math.max(60, Math.round((Number($('#fTimeout').value) || 10) * 60));
+    if (S.editor) { S.editor.timeoutSeconds = Math.max(60, Math.round((Number($('#fTimeout').value) || 10) * 60)); markDirty(); }
   });
   $('#sAutostart').addEventListener('change', () => {});
   $('#sMinimize').addEventListener('change', () => {});
@@ -278,11 +301,13 @@ async function refresh(full = false) {
     const data = await api('/api/state');
     if (data.ok) {
       S.data = data;
+      S.recorder = data.recorder || null;
       renderStatus();
       renderTasks();
       renderRuns();
       renderPause();
       renderRunCard();
+      syncRecorder(data.recorder);
       if (full) {
         $('#dataDir').textContent = data.dataDir || '-';
         $('#version').textContent = data.version || version;
@@ -514,6 +539,7 @@ function openEditor(task) {
   };
   if (!S.editor.schedule.days) S.editor.schedule.days = [0, 1, 2, 3, 4];
   if (!S.editor.schedule.day) S.editor.schedule.day = 1;
+  S.editorDirty = false;
   S.editor.steps.forEach((step) => {
     if (!META[step.type]) step.type = 'wait';
     if (step.type === 'screen_click') { step.x = Number(step.x) || 0; step.y = Number(step.y) || 0; }
@@ -598,6 +624,7 @@ function insertStepAt(type, at) {
   if (!S.editor) return;
   const index = Math.max(0, Math.min(S.editor.steps.length, Number(at) || 0));
   S.editor.steps.splice(index, 0, newStep(type));
+  markDirty();
   closeInsertMenus();
   renderSteps();
   const card = $(`.step[data-i="${index}"]`);
@@ -671,6 +698,7 @@ function onStepDrop(event) {
   const [item] = S.editor.steps.splice(from, 1);
   const target = at > from ? at - 1 : at;
   S.editor.steps.splice(target, 0, item);
+  markDirty();
   renderSteps();
   toast(`순서를 바꿨습니다 (${from + 1}번 → ${target + 1}번)`, 'ok');
 }
@@ -803,16 +831,19 @@ function onStepClick(event) {
     if (target < 0 || target >= S.editor.steps.length) return;
     const [item] = S.editor.steps.splice(index, 1);
     S.editor.steps.splice(target, 0, item);
+    markDirty();
     renderSteps();
     return;
   }
   if (act === 'del-step') {
     S.editor.steps.splice(index, 1);
+    markDirty();
     renderSteps();
     return;
   }
   if (act === 'step-toggle') {
     step.enabled = step.enabled === false;
+    markDirty();
     renderSteps();
     return;
   }
@@ -823,6 +854,7 @@ function onStepClick(event) {
   if (act === 'mode-text') {
     step.secretRef = '';
     step._secretMode = false;
+    markDirty();
     renderSteps();
     return;
   }
@@ -832,16 +864,19 @@ function onStepClick(event) {
       const first = (S.data?.secrets || [])[0];
       step.secretRef = first ? first.name : '';
     }
+    markDirty();
     renderSteps();
     return;
   }
   if (act === 'key') {
     step.keys = button.dataset.key;
+    markDirty();
     renderSteps();
     return;
   }
   if (act === 'wait') {
     step.ms = Number(button.dataset.sec) * 1000;
+    markDirty();
     renderSteps();
     return;
   }
@@ -866,6 +901,7 @@ function onStepInput(event) {
   if (!step) return;
   const prop = input.dataset.prop;
   if (!prop) return;
+  markDirty();
   if (input.type === 'checkbox') {
     step[prop] = input.checked;
     return;
@@ -935,6 +971,7 @@ async function startPick(index, button) {
     step.x = res.x;
     step.y = res.y;
     step.thumb = res.thumb || '';
+    markDirty();
     renderSteps();
     toast(`위치를 저장했습니다 (${res.x}, ${res.y})`, 'ok');
   } catch (err) {
@@ -954,6 +991,7 @@ async function pickFile(button, index) {
     if (res.ok && res.path) {
       if (!S.editor?.steps[index]) return;
       S.editor.steps[index].path = res.path;
+      markDirty();
       renderSteps();
       toast('프로그램을 골랐습니다.', 'ok');
     } else {
@@ -1048,6 +1086,7 @@ function onScheduleType(event) {
   if (!button || !S.editor) return;
   S.editor.schedule.type = button.dataset.type;
   if (!S.editor.schedule.time) S.editor.schedule.time = '09:00';
+  markDirty();
   renderSchedule();
 }
 
@@ -1056,6 +1095,7 @@ function onScheduleDetail(event) {
   if (!S.editor) return;
   if (input.dataset.sched === 'time') S.editor.schedule.time = input.value || '09:00';
   if (input.dataset.sched === 'day') S.editor.schedule.day = Math.min(31, Math.max(1, Number(input.value) || 1));
+  markDirty();
   updateScheduleSummary();
 }
 
@@ -1067,6 +1107,7 @@ function onScheduleDetailClick(event) {
   if (days.has(index)) days.delete(index); else days.add(index);
   if (!days.size) days.add(index);
   S.editor.schedule.days = Array.from(days).sort();
+  markDirty();
   renderSchedule();
 }
 
@@ -1250,6 +1291,174 @@ async function quitApp() {
   } catch (err) { toast(err.message, 'err'); }
 }
 
+/* ------------------------------------------------------------ 녹화 */
+const RECORD_TIPS = {
+  active: '녹화 중입니다. 평소처럼 클릭하고 입력한 뒤 [F9]를 누르세요.',
+};
+
+async function openRecord(append) {
+  if (append && !S.editor) return;
+  S.recordAppend = Boolean(append);
+  $('#recordAppendNote').classList.toggle('hidden', !append);
+  $('#rUrl').value = '';
+  $('#rWaits').checked = true;
+  $('#btnStartRecord').disabled = false;
+  $('#btnStartRecord').textContent = append ? '🔴 녹화 시작 (이어 붙이기)' : '🔴 녹화 시작';
+  $('#rProfile').innerHTML = browserOptions({ browser: 'auto' });
+  openModal('recordModal');
+  await loadProfiles(false);
+  $('#rProfile').innerHTML = browserOptions({ browser: 'auto' });
+  setTimeout(() => $('#rUrl').focus(), 80);
+}
+
+function recordProfileChoice() {
+  const value = $('#rProfile').value || 'auto';
+  if (value === 'auto') return { browser: 'auto', profile: '', profileName: '' };
+  const cut = value.indexOf('|');
+  const browser = cut === -1 ? value : value.slice(0, cut);
+  const profile = cut === -1 ? '' : value.slice(cut + 1);
+  const match = (S.profiles || []).find((item) => item.browser === browser && item.dir === profile);
+  return { browser, profile, profileName: match ? match.label : profile };
+}
+
+async function startRecording() {
+  const button = $('#btnStartRecord');
+  const choice = recordProfileChoice();
+  button.disabled = true;
+  button.textContent = '시작하는 중…';
+  try {
+    const res = await api('/api/record/start', {
+      method: 'POST',
+      body: {
+        url: ($('#rUrl').value || '').trim(),
+        browser: choice.browser,
+        profile: choice.profile,
+        profileName: choice.profileName,
+        recordWaits: $('#rWaits').checked,
+        append: S.recordAppend,
+      },
+    });
+    if (!res.ok) {
+      toast(res.message || '녹화를 시작하지 못했습니다.', 'err');
+      return;
+    }
+    S.recording = true;
+    S.recordSession = res.session || 0;
+    closeModal('recordModal');
+    renderRecordBar(res);
+    if (res.opened) toast(res.opened, 'ok');
+    else toast(RECORD_TIPS.active, 'ok');
+    if (S.recordAppend) setRecordAddState(true);
+  } catch (err) {
+    toast(err.message, 'err');
+  } finally {
+    button.disabled = false;
+    button.textContent = S.recordAppend ? '🔴 녹화 시작 (이어 붙이기)' : '🔴 녹화 시작';
+  }
+}
+
+function setRecordAddState(recording) {
+  const button = $('#btnRecordAdd');
+  if (!button) return;
+  button.disabled = Boolean(recording);
+  button.textContent = recording ? '🔴 녹화 중… (F9로 끝내기)' : '🔴 녹화해서 추가';
+}
+
+async function stopRecording() {
+  const button = $('#btnStopRecord');
+  button.disabled = true;
+  try {
+    const res = await api('/api/record/stop', { method: 'POST' });
+    S.recording = false;
+    renderRecordBar(null);
+    if (!res.ok) {
+      toast(res.message || '녹화를 끝내지 못했습니다.', 'err');
+      return;
+    }
+    const session = res.session || 0;
+    const already = Boolean(session) && session === S.recordHandled;
+    if (session) S.recordHandled = session;
+    if (!already) applyRecorded(res.steps || [], res);
+  } catch (err) {
+    toast(err.message, 'err');
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function renderRecordBar(status) {
+  const bar = $('#recordBar');
+  if (!status || !status.active) {
+    bar.classList.add('hidden');
+    setRecordAddState(false);
+    return;
+  }
+  bar.classList.remove('hidden');
+  $('#recordMode').textContent = status.append
+    ? '편집 중인 작업 맨 뒤에 이어 붙입니다.'
+    : '녹화한 동작을 하나의 새 작업으로 만듭니다.';
+  $('#recordCount').textContent = `${status.stepCount || 0}개 동작`;
+  const steps = status.steps || [];
+  const last = steps[steps.length - 1];
+  $('#recordLast').textContent = last ? stepSummary(last) : '아직 기록된 동작이 없습니다.';
+}
+
+/* 2초 폴링으로 녹화 상태가 바뀌었는지 살핀다 — F9로 끝낸 경우도 여기서 잡는다. */
+function syncRecorder(status) {
+  if (!status) { renderRecordBar(null); return; }
+  if (status.active) {
+    S.recording = true;
+    S.recordSession = status.session || S.recordSession;
+    renderRecordBar(status);
+    if (status.append) setRecordAddState(true);
+    return;
+  }
+  if (S.recording) {
+    // 우리가 [끝내기]를 누른 게 아니라 F9 로 끝났다 — 결과를 그대로 받아 온다.
+    S.recording = false;
+    renderRecordBar(null);
+    const session = status.session || S.recordSession;
+    if (session && session === S.recordHandled) return;
+    S.recordHandled = session;
+    applyRecorded(status.steps || [], status);
+    return;
+  }
+  renderRecordBar(null);
+  if (status.finished && status.session && status.session > (S.recordHandled || 0)) {
+    // 창을 새로 고쳐 기록을 놓쳤어도 마지막 녹화는 한 번만 되살린다.
+    S.recordHandled = status.session;
+    applyRecorded(status.steps || [], status);
+  }
+}
+
+function applyRecorded(steps, status) {
+  setRecordAddState(false);
+  if (!steps.length) {
+    toast('녹화된 동작이 없습니다. 다시 한 번 천천히 해 보세요.', '');
+    return;
+  }
+  const appended = Boolean(status && status.append) && Boolean(S.editor);
+  if (appended) {
+    S.editor.steps.push(...clone(steps));
+    markDirty();
+    renderSteps();
+    toast(`녹화한 ${steps.length}개 동작을 이 작업 맨 뒤에 붙였습니다. [저장]을 눌러 주세요.`, 'ok');
+    return;
+  }
+  let name = '녹화한 작업';
+  if (status && status.url) {
+    try { name = `${hostOf(status.url)} 녹화`; } catch (_e) { name = '녹화한 작업'; }
+  }
+  openEditor({
+    name,
+    note: '녹화로 만든 작업 — 단계 이름과 예약을 확인한 뒤 저장하세요.',
+    steps: clone(steps),
+    schedule: { type: 'manual', time: '09:00' },
+  });
+  S.editorDirty = true;
+  toast(`녹화한 ${steps.length}개 동작을 편집 창에 채웠습니다. 이름을 정하고 [저장]을 눌러 주세요.`, 'ok');
+}
+
 /* ------------------------------------------------------------ modal */
 function openModal(id) {
   $('#' + id).classList.remove('hidden');
@@ -1258,10 +1467,19 @@ function openModal(id) {
 function closeModal(id) {
   $('#' + id).classList.add('hidden');
   document.body.style.overflow = '';
-  if (id === 'editorModal') { S.editingId = null; S.editor = null; }
+  if (id === 'editorModal') { S.editingId = null; S.editor = null; S.editorDirty = false; }
 }
+
+/* 닫기 요청 — 편집 창에 저장하지 않은 변경이 있으면 한 번 물어본다. */
+function requestClose(id) {
+  if (id === 'editorModal' && S.editorDirty) {
+    if (!confirm('저장하지 않은 변경 사항이 있습니다. 닫을까요?')) return;
+  }
+  closeModal(id);
+}
+
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
   const open = $$('.modal').find((modal) => !modal.classList.contains('hidden'));
-  if (open) closeModal(open.id);
+  if (open) requestClose(open.id);
 });

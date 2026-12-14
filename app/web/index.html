@@ -33,6 +33,19 @@
   <button class="btn continue" id="btnContinue">계속하기</button>
 </div>
 
+<div class="record-bar hidden" id="recordBar" role="status">
+  <span class="record-dot" aria-hidden="true"></span>
+  <div class="record-copy">
+    <b>녹화 중입니다</b>
+    <p id="recordMode">새 작업으로 만듭니다.</p>
+    <div class="record-meta">
+      <span id="recordCount" class="record-count">0개 동작</span>
+      <span id="recordLast" class="record-last">아직 기록된 동작이 없습니다.</span>
+    </div>
+  </div>
+  <button class="btn stop-record" id="btnStopRecord">⏹️ 녹화 끝내기</button>
+</div>
+
 <main>
   <section class="run-card card hidden" id="runCard">
     <div class="spinner" aria-hidden="true"></div>
@@ -51,6 +64,7 @@
       <p>크롬에 로그인해 둔 그대로 움직입니다.<br>카톡·은행·네이버 로그인이 풀리지 않아요.</p>
       <div class="hero-actions">
         <button class="btn primary xl" id="btnNew">+ 새 작업 만들기</button>
+        <button class="btn rec xl" id="btnRecord">🔴 녹화로 만들기</button>
         <button class="btn ghost xl" id="btnHow">사용법 보기</button>
       </div>
     </div>
@@ -90,6 +104,7 @@
         <button class="btn tiny ghost" id="btnExport">📤 내보내기</button>
         <label class="btn tiny ghost" for="importFile">📥 가져오기</label>
         <input type="file" id="importFile" accept=".json,application/json" hidden>
+        <button class="btn tiny rec" id="btnRecord2">🔴 녹화로 만들기</button>
         <button class="btn tiny primary" id="btnNew2">+ 새 작업</button>
       </div>
     </div>
@@ -140,8 +155,9 @@
 
       <div class="block-head">
         <h3>이 작업이 할 일</h3>
-        <span class="hint">⠿ 끌어서 순서 바꾸기 · 사이 ＋ 로 그 자리에 추가</span>
+        <button class="btn tiny rec" id="btnRecordAdd" type="button">🔴 녹화해서 추가</button>
       </div>
+      <p class="hint">⠿ 끌어서 순서 바꾸기 · 사이 ＋ 로 그 자리에 추가</p>
       <div id="stepList" class="step-list"></div>
       <div id="emptySteps" class="empty-steps">
         <p>아래 버튼을 눌러 첫 단계를 추가하세요.</p>
@@ -184,6 +200,41 @@
       <div class="spacer"></div>
       <button class="btn ghost" data-close="editorModal">취소</button>
       <button class="btn primary" id="btnSaveTask">저장</button>
+    </footer>
+  </div>
+</div>
+
+<!-- ============================ 녹화 ============================ -->
+<div class="modal hidden" id="recordModal">
+  <div class="sheet narrow">
+    <header class="sheet-head">
+      <div>
+        <span class="sheet-kicker">녹화</span>
+        <h2>하던 대로 하면 자동화가 됩니다</h2>
+      </div>
+      <button class="icon-btn" data-close="recordModal">✕</button>
+    </header>
+    <div class="sheet-body">
+      <p class="record-guide">녹화 시작 후 평소처럼 클릭하고 입력해 주세요. 끝나면 키보드 <b>[F9]</b> 키를 누르거나 대시보드의 <b>[⏹️ 녹화 끝내기]</b>를 누르면 됩니다.</p>
+      <label class="field">
+        <span>시작할 인터넷 주소 <em>(선택)</em></span>
+        <input id="rUrl" type="text" placeholder="https://example.com — 비워 두면 지금 화면에서 바로 녹화">
+      </label>
+      <label class="field">
+        <span>어디서 열기</span>
+        <select id="rProfile"></select>
+      </label>
+      <p class="hint">주소를 적으면 이 브라우저·프로필로 먼저 열고, 첫 단계에 [🌐 주소 열기]를 넣습니다.</p>
+      <label class="check">
+        <input type="checkbox" id="rWaits" checked>
+        <span><b>⏳ 행동 사이 기다린 시간도 함께 기록 (1.2초 이상)</b><small>화면이 뜰 때까지 기다린 시간이 [기다리기] 단계로 들어갑니다.</small></span>
+      </label>
+      <p class="hint hidden" id="recordAppendNote">지금 편집 중인 작업의 <b>맨 뒤에</b> 녹화한 동작을 이어 붙입니다.</p>
+    </div>
+    <footer class="sheet-foot">
+      <div class="spacer"></div>
+      <button class="btn ghost" data-close="recordModal">취소</button>
+      <button class="btn primary" id="btnStartRecord">🔴 녹화 시작</button>
     </footer>
   </div>
 </div>
@@ -252,9 +303,10 @@
     </header>
     <div class="sheet-body how">
       <div class="how-step"><span>1</span><div><b>하고 싶은 일을 순서대로 담기</b><p>🌐 주소 열기 → 🖱️ 화면 클릭 → ⏳ 기다리기. 버튼만 누르면 됩니다.</p></div></div>
-      <div class="how-step"><span>2</span><div><b>클릭할 곳은 [🎯 위치 찍기]</b><p>버튼을 누르고 3초 안에 마우스를 클릭할 곳에 올려 두세요. 좌표가 자동으로 저장됩니다.</p></div></div>
-      <div class="how-step"><span>3</span><div><b>로그인은 직접, 나머지는 자동</b><p>인증서·카톡 로그인은 [⏸ 직접 조작 기다리기]로 멈춰 두면, 끝난 뒤 [계속하기]만 누르면 됩니다.</p></div></div>
-      <div class="how-step"><span>4</span><div><b>▶ 지금 실행 또는 예약</b><p>매일·매주·매월 원하는 시각에 자동으로 실행됩니다. 창을 닫아도 트레이에서 계속 돼요.</p></div></div>
+      <div class="how-step"><span>2</span><div><b>더 쉬운 길 — [🔴 녹화로 만들기]</b><p>주소를 적고 녹화를 켠 뒤 평소처럼 클릭·입력하고 [F9]만 누르면, 한 일이 그대로 단계가 됩니다.</p></div></div>
+      <div class="how-step"><span>3</span><div><b>클릭할 곳은 [🎯 위치 찍기]</b><p>버튼을 누르고 3초 안에 마우스를 클릭할 곳에 올려 두세요. 좌표가 자동으로 저장됩니다.</p></div></div>
+      <div class="how-step"><span>4</span><div><b>로그인은 직접, 나머지는 자동</b><p>인증서·카톡 로그인은 [⏸ 직접 조작 기다리기]로 멈춰 두면, 끝난 뒤 [계속하기]만 누르면 됩니다.</p></div></div>
+      <div class="how-step"><span>5</span><div><b>▶ 지금 실행 또는 예약</b><p>매일·매주·매월 원하는 시각에 자동으로 실행됩니다. 창을 닫아도 트레이에서 계속 돼요.</p></div></div>
       <div class="tip">💡 이 프로그램은 새 브라우저를 만들지 않습니다. 지금 로그인해 둔 크롬·엣지를 그대로 씁니다. 그래서 카톡·은행·네이버 로그인이 풀리지 않아요.</div>
     </div>
     <footer class="sheet-foot">

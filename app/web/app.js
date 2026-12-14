@@ -1424,11 +1424,6 @@ function syncRecorder(status) {
     return;
   }
   renderRecordBar(null);
-  if (status.finished && status.session && status.session > (S.recordHandled || 0)) {
-    // 창을 새로 고쳐 기록을 놓쳤어도 마지막 녹화는 한 번만 되살린다.
-    S.recordHandled = status.session;
-    applyRecorded(status.steps || [], status);
-  }
 }
 
 function applyRecorded(steps, status) {

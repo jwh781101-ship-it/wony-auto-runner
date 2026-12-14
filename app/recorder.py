@@ -621,6 +621,7 @@ class Recorder:
         self.compiler: EventCompiler | None = None
         self.hook: Any = None
         self.active = False
+        self.starting = False
         self.append = False
         self.url = ""
         self.session = 0
@@ -659,23 +660,35 @@ class Recorder:
                     }
                 )
                 return payload
-            target = str(url or "").strip()
-            compiler = EventCompiler(
-                url=target,
-                browser=browser or "auto",
-                profile=profile,
-                profile_name=profile_name,
-                record_waits=record_waits,
-            )
-            compiler.begin()
-            try:
-                hook = factory(compiler, self._on_hook_finish)
-                hook.start()
-            except Exception as exc:  # noqa: BLE001
-                LOG.warning("record start failed: %s", exc)
+            if self.starting:
                 payload = self._status()
-                payload.update({"ok": False, "message": f"녹화를 시작하지 못했습니다: {exc}"})
+                payload.update({"ok": False, "message": "녹화를 준비하는 중입니다. 잠시만 기다려 주세요."})
                 return payload
+            self.starting = True
+
+        # 훅 설치·주소 열기는 몇 초 걸릴 수 있으므로 잠금 밖에서 한다
+        # (대시보드의 2초 폴링이 멈추지 않게).
+        target = str(url or "").strip()
+        compiler = EventCompiler(
+            url=target,
+            browser=browser or "auto",
+            profile=profile,
+            profile_name=profile_name,
+            record_waits=record_waits,
+        )
+        compiler.begin()
+        try:
+            hook = factory(compiler, self._on_hook_finish)
+            hook.start()
+        except Exception as exc:  # noqa: BLE001
+            LOG.warning("record start failed: %s", exc)
+            with self.lock:
+                self.starting = False
+                payload = self._status()
+            payload.update({"ok": False, "message": f"녹화를 시작하지 못했습니다: {exc}"})
+            return payload
+        with self.lock:
+            self.starting = False
             self.compiler = compiler
             self.hook = hook
             self.active = True
@@ -688,14 +701,14 @@ class Recorder:
             self.message = ""
             self.finished = False
             self.last_steps = []
-            self._beep()
-            opened = ""
-            if target:
-                opened = self._open_url(target, browser or "auto", profile, profile_name)
-            LOG.info("recording started (session=%s, url=%s)", self.session, target or "-")
-            payload = self._status()
-            payload.update({"ok": True, "session": self.session, "opened": opened})
-            return payload
+        self._beep()
+        opened = ""
+        if target:
+            opened = self._open_url(target, browser or "auto", profile, profile_name)
+        LOG.info("recording started (session=%s, url=%s)", self.session, target or "-")
+        payload = self.status()
+        payload.update({"ok": True, "session": self.session, "opened": opened})
+        return payload
 
     # ------------------------------------------------------------------ 중지
     def stop(self, reason: str = "manual") -> dict[str, Any]:

@@ -2,7 +2,7 @@ import time
 
 import pytest
 
-from app.engine import Engine
+from app.engine import Engine, build_scope, scope_text
 
 
 def wait_until(predicate, timeout=8.0):
@@ -228,6 +228,140 @@ def test_open_url_auto_is_the_default(engine, store, fake_backend):
     engine.submit_run(task["id"])
     assert wait_done(store, task["id"]) == "success"
     assert ("url", "https://a.com", "auto", "") in fake_backend.calls
+
+
+def key_steps(*keys, off=()):
+    steps = []
+    for index, key in enumerate(keys, 1):
+        step = {"type": "key_press", "keys": key}
+        if index in off:
+            step["enabled"] = False
+        steps.append(step)
+    return steps
+
+
+def pressed_keys(fake_backend):
+    return [call[1] for call in fake_backend.calls if call[0] == "keys"]
+
+
+# ------------------------------------------------------------------ v3.2.0 부분 실행
+def test_build_scope_full_from_and_single(store):
+    task = store.add({"name": "세 단계", "steps": key_steps("A", "B", "C")})
+
+    scope, problem = build_scope(task)
+    assert scope is None and problem == ""  # 지정이 없으면 전체 실행 — 예전과 같다.
+
+    scope, problem = build_scope(task, start_step=2)
+    assert problem == ""
+    assert scope == {"mode": "range", "start": 2, "end": 3}
+    assert scope_text(scope, task) == "2번 단계부터 끝까지"
+
+    scope, problem = build_scope(task, start_step=1, end_step=2)
+    assert scope == {"mode": "range", "start": 1, "end": 2}
+    assert scope_text(scope, task) == "1~2번 단계"
+
+    scope, problem = build_scope(task, single_step=3)
+    assert scope == {"mode": "single", "start": 3, "end": 3}
+    assert scope_text(scope, task) == "3번 단계만"
+
+    # 시작과 끝이 같은 범위도 '한 단계만'으로 본다.
+    scope, _ = build_scope(task, start_step=2, end_step=2)
+    assert scope == {"mode": "single", "start": 2, "end": 2}
+
+
+def test_build_scope_rejects_impossible_requests(store):
+    task = store.add({"name": "세 단계", "steps": key_steps("A", "B", "C", off=(2,))})
+    assert "1~3" in build_scope(task, start_step=9)[1]
+    assert "1~3" in build_scope(task, single_step=0)[1]
+    assert "꺼져" in build_scope(task, single_step=2)[1]
+    assert "꺼져" in build_scope(task, start_step=2)[1]
+    assert "앞에" in build_scope(task, start_step=3, end_step=1)[1]
+    assert "함께" in build_scope(task, start_step=1, single_step=1)[1]
+    assert "끝 단계" in build_scope(task, end_step=2)[1]
+    empty = store.add({"name": "빈 작업", "steps": []})
+    assert "단계가 없습니다" in build_scope(empty)[1]
+    assert "단계가 없습니다" in build_scope(empty, start_step=1)[1]
+
+
+def test_run_from_step_to_end(engine, store, fake_backend):
+    task = store.add({"name": "세 단계", "steps": key_steps("A", "B", "C")})
+    engine.start()
+    scope, problem = build_scope(store.get(task["id"]), start_step=2)
+    assert problem == ""
+    ok, message = engine.submit_run(task["id"], trigger="manual", scope=scope)
+    assert ok, message
+    assert wait_done(store, task["id"]) == "success"
+
+    assert pressed_keys(fake_backend) == ["B", "C"]
+    record = store.get(task["id"])["lastRun"]
+    assert record["scopeText"] == "2번 단계부터 끝까지"
+    assert "2번 단계부터 끝까지 2개 단계" in record["message"]
+    logs = " ".join(row["m"] for row in record["logs"])
+    assert "2번 단계부터 끝까지 실행합니다" in logs
+    assert "수동 · 2번 단계부터 끝까지" in logs
+    assert store.recent_runs(5)[0]["scopeText"] == "2번 단계부터 끝까지"
+
+
+def test_run_single_step_only(engine, store, fake_backend):
+    task = store.add({"name": "세 단계", "steps": key_steps("A", "B", "C")})
+    engine.start()
+    scope, _ = build_scope(store.get(task["id"]), single_step=3)
+    engine.submit_run(task["id"], scope=scope)
+    assert wait_done(store, task["id"]) == "success"
+
+    assert pressed_keys(fake_backend) == ["C"]
+    record = store.get(task["id"])["lastRun"]
+    assert record["message"] == "3번 단계 하나만 실행했습니다."
+    logs = " ".join(row["m"] for row in record["logs"])
+    assert "3번 단계 하나만 실행합니다" in logs
+    assert "[3/3]" in logs
+    assert store.recent_runs(5)[0]["scopeText"] == "3번 단계만"
+
+
+def test_partial_run_skips_disabled_steps_inside_range(engine, store, fake_backend):
+    task = store.add({"name": "네 단계", "steps": key_steps("A", "B", "C", "D", off=(2,))})
+    engine.start()
+    scope, _ = build_scope(store.get(task["id"]), start_step=1, end_step=3)
+    engine.submit_run(task["id"], scope=scope)
+    assert wait_done(store, task["id"]) == "success"
+
+    assert pressed_keys(fake_backend) == ["A", "C"]
+    logs = " ".join(row["m"] for row in store.get(task["id"])["lastRun"]["logs"])
+    assert "끈 단계 1개는 건너뜁니다" in logs
+    assert "1~3번 단계 2개를 실행했습니다." in store.get(task["id"])["lastRun"]["message"]
+
+
+def test_full_run_message_and_scope_stay_as_before(engine, store, fake_backend):
+    task = store.add({"name": "세 단계", "steps": key_steps("A", "B", "C")})
+    engine.start()
+    engine.submit_run(task["id"])
+    assert wait_done(store, task["id"]) == "success"
+    record = store.get(task["id"])["lastRun"]
+    assert record["message"] == "3개 단계를 실행했습니다."
+    assert record["scope"] is None and record["scopeText"] == ""
+    assert pressed_keys(fake_backend) == ["A", "B", "C"]
+    logs = " ".join(row["m"] for row in record["logs"])
+    assert "[1/3]" in logs and "[3/3]" in logs
+
+
+def test_scheduled_run_still_has_no_scope(store, fake_backend):
+    from datetime import datetime
+
+    engine = Engine(store, backend=fake_backend)
+    now = datetime.now()
+    task = store.add(
+        {
+            "name": "예약",
+            "steps": key_steps("A", "B"),
+            "schedule": {"type": "daily", "time": f"{now.hour:02d}:{now.minute:02d}"},
+        }
+    )
+    engine._tick()  # noqa: SLF001
+    kind, payload = engine.q.get_nowait()
+    assert kind == "run"
+    assert payload["task_id"] == task["id"]
+    assert payload["trigger"] == "schedule"
+    assert payload["scope"] is None
 
 
 def test_mouse_scroll_step(engine, store, fake_backend):

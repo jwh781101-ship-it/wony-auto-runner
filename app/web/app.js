@@ -35,6 +35,7 @@ const S = {
   recordSession: 0,
   recordHandled: 0,
   recordAppend: false,
+  stepRunTaskId: null,
 };
 
 /* 바깥(backdrop)을 눌렀을 때 닫히는 모달은 사용법 하나뿐이다.
@@ -236,7 +237,7 @@ function bindStatic() {
   $('#btnExportNoneCheck').onclick = () => $$('#exportTaskList input[type="checkbox"]').forEach((c) => { c.checked = false; });
   $('#btnConfirmExport').onclick = confirmExportModal;
   $('#importFile').onchange = importTasks;
-  $('#btnSaveTask').onclick = saveTask;
+  $('#btnSaveTask').onclick = () => saveTask();
   $('#btnDeleteTask').onclick = deleteEditingTask;
   $('#btnSaveSettings').onclick = saveSettings;
   $('#btnSaveSecret').onclick = saveSecret;
@@ -290,6 +291,7 @@ function bindStatic() {
     };
   });
   $('#stepList').addEventListener('click', onStepClick);
+  $('#stepRunList').addEventListener('click', onStepRunListClick);
   $('#stepList').addEventListener('input', onStepInput);
   $('#stepList').addEventListener('change', onStepInput);
   $('#stepList').addEventListener('dragstart', onStepDragStart);
@@ -373,6 +375,12 @@ function renderRunCard() {
   if (!current) { card.classList.add('hidden'); return; }
   card.classList.remove('hidden');
   $('#runTitle').textContent = `'${current.name}' 실행 중`;
+  const scope = $('#runScope');
+  if (scope) {
+    const scopeLabel = current.scopeText || '';
+    scope.textContent = scopeLabel ? `▶ ${scopeLabel} 실행 중` : '';
+    scope.classList.toggle('hidden', !scopeLabel);
+  }
   const stepInfo = current.stepIndex && current.total ? ` · ${current.stepIndex}/${current.total}단계` : '';
   $('#runProgress').textContent = (current.progress || '준비 중…') + stepInfo;
   const logs = (S.data?.engine?.currentLogs || []).slice(-8).map((row) => `${row.t}  ${row.m}`).join('\n');
@@ -410,7 +418,7 @@ function renderTasks() {
           </label>
         </div>
         ${note}
-        <div class="task-steps">${mini}${more}</div>
+        <div class="task-steps">${mini}${more}<button class="mini-step step-pick" data-act="pick-step" title="원하는 단계부터, 또는 한 단계만 실행">▶ 단계 골라 실행</button></div>
         <div class="task-actions">
           <button class="btn primary run" data-act="run">▶ 지금 실행</button>
           <button class="btn ghost" data-act="edit">편집</button>
@@ -418,6 +426,7 @@ function renderTasks() {
         </div>
         <div class="task-last">${last}</div>
         <div class="menu hidden">
+          <button data-act="pick-step">▶ 단계 골라 실행 (일부만)</button>
           <button data-act="export-one">📤 이 작업만 내보내기</button>
           <button data-act="duplicate">📋 복사하기</button>
           <button data-act="move-up" ${index === 0 ? 'disabled' : ''}>↑ 위로</button>
@@ -444,9 +453,10 @@ function renderRuns() {
   }
   box.innerHTML = runs.map((run) => {
     const icon = run.status === 'success' ? '✅' : run.status === 'error' ? '❌' : '⏹';
+    const scopeTag = run.scopeText ? ` <em class="run-scope-tag">${esc(run.scopeText)}</em>` : '';
     return `<div class="run-row" title="${esc(run.message || '')}">
       <span class="run-status">${icon}</span>
-      <span class="run-name">${esc(run.name || '작업')}</span>
+      <span class="run-name">${esc(run.name || '작업')}${scopeTag}</span>
       <span class="run-msg">${esc(run.message || '')}</span>
       <span class="run-meta">${esc(run.durationText || `${run.durationSec || 0}초`)} · ${timeAgo(run.ts)}</span>
     </div>`;
@@ -481,6 +491,11 @@ async function onTaskClick(event) {
     return;
   }
   if (act === 'edit') { openEditor(task); return; }
+  if (act === 'pick-step') {
+    card.querySelector('.menu')?.classList.add('hidden');
+    openStepRun(task);
+    return;
+  }
   if (act === 'duplicate') {
     try {
       await api(`/api/tasks/${task.id}/duplicate`, { method: 'POST' });
@@ -538,6 +553,85 @@ async function continueRun() {
     if (!res.ok) toast(res.message || '지금은 멈춰 있지 않습니다.', 'err');
     await refresh(true);
   } catch (err) { toast(err.message, 'err'); }
+}
+
+/* ------------------------------------------------------------ 단계 골라 실행 */
+function stepRunRow(step, index) {
+  const meta = META[step.type] || { icon: '•', label: step.type };
+  const off = step.enabled === false;
+  const label = step.description || meta.label;
+  return `<div class="step-run-row ${off ? 'off' : ''}">
+    <span class="step-num">${index + 1}</span>
+    <span class="step-icon">${meta.icon}</span>
+    <div class="step-run-copy">
+      <b>${esc(label)}</b>
+      <small>${esc(stepSummary(step))}${off ? ' · 꺼짐(⏸)' : ''}</small>
+    </div>
+    <button class="btn tiny primary" data-run-from="${index + 1}" ${off ? 'disabled' : ''} title="이 단계부터 마지막 단계까지 실행">▶ 여기서부터 실행</button>
+    <button class="btn tiny ghost" data-run-only="${index + 1}" ${off ? 'disabled' : ''} title="이 단계 하나만 실행">⚡ 이 단계만 실행</button>
+  </div>`;
+}
+
+function openStepRun(task) {
+  if (!task) return;
+  S.stepRunTaskId = task.id;
+  const steps = task.steps || [];
+  $('#stepRunTitle').textContent = `'${task.name}' — 어느 단계부터 실행할까요?`;
+  $('#stepRunList').innerHTML = steps.length
+    ? steps.map(stepRunRow).join('')
+    : '<p class="hint">이 작업에는 아직 단계가 없습니다. [편집]에서 단계를 먼저 추가해 주세요.</p>';
+  openModal('stepRunModal');
+}
+
+function onStepRunListClick(event) {
+  const from = event.target.closest('[data-run-from]');
+  const only = event.target.closest('[data-run-only]');
+  const button = from || only;
+  if (!button || button.disabled) return;
+  const number = Number(from ? from.dataset.runFrom : only.dataset.runOnly) || 0;
+  if (!number) return;
+  runScope(S.stepRunTaskId, number, Boolean(only));
+}
+
+async function runScope(taskId, startStep, single) {
+  if (!taskId) return false;
+  const body = single ? { single_step: startStep } : { start_step: startStep };
+  try {
+    const res = await api(`/api/tasks/${taskId}/run`, { method: 'POST', body });
+    if (!res.ok) { toast(res.message || '실행할 수 없습니다.', 'err'); return false; }
+    const modal = $('#stepRunModal');
+    if (modal && !modal.classList.contains('hidden')) closeModal('stepRunModal');
+    toast(res.message || (single
+      ? `${startStep}번 단계 하나만 실행을 시작했습니다.`
+      : `${startStep}번 단계부터 실행을 시작했습니다.`), 'ok');
+    await refresh(true);
+    return true;
+  } catch (err) { toast(err.message, 'err'); return false; }
+}
+
+/* 편집 창의 단계 카드에서 바로 실행 — 저장하지 않은 수정이 있으면 먼저 저장한다. */
+async function runFromEditor(index, single) {
+  const step = S.editor?.steps[index];
+  const taskId = S.editingId;
+  if (!step) return;
+  const number = index + 1;
+  if (!taskId) {
+    toast('먼저 [저장]을 누르면 이 단계부터 실행할 수 있습니다.', 'err');
+    return;
+  }
+  if (step.enabled === false) {
+    toast('꺼진 단계입니다. 단계를 켜고 다시 눌러 주세요.', 'err');
+    return;
+  }
+  const where = single ? `${number}번 단계 하나만` : `${number}번 단계부터`;
+  if (S.editorDirty) {
+    if (!confirm(`저장하지 않은 수정 사항이 있습니다.\n저장하고 ${where} 실행할까요?`)) return;
+    const saved = await saveTask({ quiet: true });
+    if (!saved) return;
+  } else {
+    closeModal('editorModal');
+  }
+  await runScope(taskId, number, single);
 }
 
 /* ------------------------------------------------------------ editor */
@@ -853,6 +947,14 @@ function stepCard(step, index) {
     <div class="step-body">
       ${body}
       <input class="desc" data-prop="description" type="text" value="${esc(step.description || '')}" placeholder="이 단계 설명 (선택 — 비워 두면 자동)">
+      <div class="step-run-bar">
+        <span class="step-run-hint">${!S.editingId
+          ? '저장하면 이 단계부터 / 하나만 실행할 수 있어요'
+          : (step.enabled === false ? '꺼진 단계입니다 (⏸)' : '이 단계만 따로:')}</span>
+        <span class="spacer"></span>
+        <button class="chip run-from" data-act="run-from" ${!S.editingId || step.enabled === false ? 'disabled' : ''} title="이 단계부터 마지막 단계까지 실행합니다">▶ 여기서부터 실행</button>
+        <button class="chip run-only" data-act="run-only" ${!S.editingId || step.enabled === false ? 'disabled' : ''} title="이 단계 하나만 실행합니다">⚡ 이 단계만 실행</button>
+      </div>
     </div>
   </div>`;
 }
@@ -872,6 +974,10 @@ function onStepClick(event) {
   if (!step) return;
   const act = button.dataset.act;
 
+  if (act === 'run-from' || act === 'run-only') {
+    runFromEditor(index, act === 'run-only');
+    return;
+  }
   if (act === 'up' || act === 'down') {
     const target = act === 'up' ? index - 1 : index + 1;
     if (target < 0 || target >= S.editor.steps.length) return;
@@ -1188,13 +1294,13 @@ function newStep(type) {
   }
 }
 
-async function saveTask() {
-  if (!S.editor) return;
+async function saveTask(options = {}) {
+  if (!S.editor) return false;
   const name = ($('#fName').value || '').trim();
-  if (!name) { toast('작업 이름을 먼저 적어 주세요.', 'err'); $('#fName').focus(); return; }
-  if (!S.editor.steps.length) { toast('단계를 하나 이상 추가해 주세요.', 'err'); return; }
+  if (!name) { toast('작업 이름을 먼저 적어 주세요.', 'err'); $('#fName').focus(); return false; }
+  if (!S.editor.steps.length) { toast('단계를 하나 이상 추가해 주세요.', 'err'); return false; }
   const emptyClick = S.editor.steps.some((step) => step.type === 'screen_click' && (Number(step.x) || 0) === 0 && (Number(step.y) || 0) === 0);
-  if (emptyClick && !confirm('위치를 아직 찍지 않은 클릭 단계가 있습니다.\n저장은 되지만, 실행할 때 그 단계에서 멈춥니다. 그래도 저장할까요?')) return;
+  if (emptyClick && !confirm('위치를 아직 찍지 않은 클릭 단계가 있습니다.\n저장은 되지만, 실행할 때 그 단계에서 멈춥니다. 그래도 저장할까요?')) return false;
 
   const payload = {
     name,
@@ -1213,11 +1319,14 @@ async function saveTask() {
     const res = editing
       ? await api(`/api/tasks/${S.editingId}`, { method: 'PUT', body: payload })
       : await api('/api/tasks', { method: 'POST', body: payload });
-    if (!res.ok) { toast(res.message || '저장하지 못했습니다.', 'err'); return; }
+    if (!res.ok) { toast(res.message || '저장하지 못했습니다.', 'err'); return false; }
     closeModal('editorModal');
-    toast(editing ? '작업을 저장했습니다.' : '새 작업을 만들었습니다.', 'ok');
+    if (!(options && options.quiet)) {
+      toast(editing ? '작업을 저장했습니다.' : '새 작업을 만들었습니다.', 'ok');
+    }
     await refresh(true);
-  } catch (err) { toast(err.message, 'err'); }
+    return true;
+  } catch (err) { toast(err.message, 'err'); return false; }
 }
 
 async function deleteEditingTask() {

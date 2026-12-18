@@ -170,6 +170,15 @@ main { max-width: 1120px; margin: 0 auto; padding: 28px clamp(16px, 4vw, 36px) 6
 .run-copy { flex: 1; min-width: 0; }
 .run-copy b { font-size: 15px; }
 .run-copy p { color: var(--ink-soft); font-size: 14px; margin-top: 2px; }
+.run-scope {
+  display: inline-block; margin-left: 8px; vertical-align: 2px;
+  font-size: 11.5px; font-weight: 800; color: var(--primary-deep);
+  background: var(--primary-soft); border: 1px solid #cfdaff; border-radius: 7px; padding: 2px 8px;
+}
+.run-scope-tag {
+  font-style: normal; font-size: 11px; font-weight: 800; color: var(--primary-deep);
+  background: var(--primary-soft); border-radius: 6px; padding: 1px 6px; margin-left: 4px;
+}
 .run-log {
   margin-top: 10px; max-height: 110px; overflow: auto;
   font-family: "Cascadia Code", Consolas, monospace; font-size: 11.5px;
@@ -306,6 +315,10 @@ main { max-width: 1120px; margin: 0 auto; padding: 28px clamp(16px, 4vw, 36px) 6
   font-size: 11.5px; font-weight: 700; color: var(--ink-soft);
   background: #f3f5fb; border-radius: 7px; padding: 4px 7px;
 }
+.mini-step.step-pick {
+  border: 1px solid #c9d4ff; background: #f7f9ff; color: var(--primary-deep); cursor: pointer;
+}
+.mini-step.step-pick:hover { background: var(--primary-soft); border-color: var(--primary); }
 .task-actions { display: flex; gap: 6px; margin-top: auto; }
 .task-actions .run { flex: 1; }
 .task-actions .btn { padding: 9px 12px; font-size: 13px; }
@@ -486,6 +499,37 @@ main { max-width: 1120px; margin: 0 auto; padding: 28px clamp(16px, 4vw, 36px) 6
   padding: 5px 10px; font-size: 12px; font-weight: 700; color: var(--ink-soft);
 }
 .chip:hover { border-color: var(--primary); color: var(--primary-deep); background: var(--primary-soft); }
+.chip:disabled { opacity: .45; cursor: not-allowed; }
+.chip:disabled:hover { border-color: var(--line-strong); color: var(--ink-soft); background: #fff; }
+
+/* ------------------------------------------------------------ 단계만 실행 */
+.step-run-bar {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding-top: 8px; border-top: 1px dashed var(--line);
+}
+.step-run-bar .spacer { flex: 1; }
+.step-run-bar .step-run-hint { font-size: 11.5px; font-weight: 700; color: var(--muted); }
+.step-run-bar .chip { padding: 4px 9px; font-size: 11.5px; }
+.step-run-bar .chip.run-from { border-color: #c9d4ff; color: var(--primary-deep); background: #fafbff; }
+.step-run-list { display: flex; flex-direction: column; gap: 8px; max-height: 54vh; overflow: auto; }
+.step-run-row {
+  display: flex; align-items: center; gap: 8px;
+  border: 1px solid var(--line); border-radius: 12px; padding: 9px 11px; background: #fff;
+}
+.step-run-row.off { opacity: .55; }
+.step-run-row .step-num {
+  flex: none; width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center;
+  background: var(--primary-soft); color: var(--primary-deep); font-size: 11.5px; font-weight: 800;
+}
+.step-run-row .step-icon { font-size: 15px; flex: none; }
+.step-run-copy { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.step-run-copy b { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.step-run-copy small { font-size: 11.5px; color: var(--muted); }
+.step-run-row .btn { flex: none; white-space: nowrap; }
+@media (max-width: 560px) {
+  .step-run-row { flex-wrap: wrap; }
+  .step-run-row .btn { flex: 1; }
+}
 .seg { display: inline-flex; background: #f0f3fa; border-radius: 12px; padding: 4px; gap: 3px; flex-wrap: wrap; }
 .seg button { border: none; background: none; border-radius: 9px; padding: 8px 16px; font-size: 13.5px; font-weight: 700; color: var(--muted); }
 .seg button.active { background: #fff; color: var(--primary-deep); box-shadow: var(--shadow-sm); }

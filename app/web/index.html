@@ -51,6 +51,7 @@
     <div class="spinner" aria-hidden="true"></div>
     <div class="run-copy">
       <b id="runTitle">실행 중</b>
+      <span class="run-scope hidden" id="runScope"></span>
       <p id="runProgress">준비 중…</p>
       <div class="run-log" id="runLog"></div>
     </div>
@@ -205,6 +206,27 @@
       <div class="spacer"></div>
       <button class="btn ghost" data-close="editorModal">취소</button>
       <button class="btn primary" id="btnSaveTask">저장</button>
+    </footer>
+  </div>
+</div>
+
+<!-- ============================ 단계 골라 실행 ============================ -->
+<div class="modal hidden" id="stepRunModal">
+  <div class="sheet narrow">
+    <header class="sheet-head">
+      <div>
+        <span class="sheet-kicker">단계 골라 실행</span>
+        <h2 id="stepRunTitle">어느 단계부터 실행할까요?</h2>
+      </div>
+      <button class="icon-btn" data-close="stepRunModal">✕</button>
+    </header>
+    <div class="sheet-body">
+      <p class="hint"><b>[▶ 여기서부터 실행]</b>은 그 단계부터 마지막 단계까지, <b>[⚡ 이 단계만 실행]</b>은 그 단계 하나만 실행합니다.</p>
+      <div id="stepRunList" class="step-run-list"></div>
+    </div>
+    <footer class="sheet-foot">
+      <div class="spacer"></div>
+      <button class="btn ghost" data-close="stepRunModal">닫기</button>
     </footer>
   </div>
 </div>

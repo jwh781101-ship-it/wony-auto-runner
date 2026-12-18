@@ -18,7 +18,7 @@ from urllib.parse import unquote, urlsplit
 from . import chrome as chrome_profiles
 from . import osauto
 from . import schedule as sched
-from .engine import Engine, engine_info
+from .engine import Engine, build_scope, engine_info, scope_text
 from .recorder import Recorder
 from .paths import IS_WINDOWS, data_dir, default_download_root, logs_dir, resource, thumbs_dir
 from .store import Store, parse_import_bytes
@@ -404,8 +404,24 @@ class AppServer:
             return True
 
         if method == "POST" and rest == ["run"]:
-            ok, message = self.engine.submit_run(task_id, trigger="manual")
-            handler.send_json({"ok": ok, "message": message}, 200 if ok else 409)
+            data = self._json_body(body)
+            # start_step / end_step / single_step 을 주지 않으면 예전과 똑같이 전체 실행이다.
+            scope, problem = build_scope(
+                task,
+                start_step=data.get("start_step"),
+                end_step=data.get("end_step"),
+                single_step=data.get("single_step"),
+            )
+            if problem:
+                handler.send_json({"ok": False, "message": problem}, 400)
+                return True
+            ok, message = self.engine.submit_run(task_id, trigger="manual", scope=scope)
+            if ok and scope:
+                message = f"{scope_text(scope, task)} 실행을 시작했습니다."
+            handler.send_json(
+                {"ok": ok, "message": message, "scope": scope, "scopeText": scope_text(scope, task)},
+                200 if ok else 409,
+            )
             return True
 
         if method == "POST" and rest == ["toggle"]:

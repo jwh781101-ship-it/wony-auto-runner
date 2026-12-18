@@ -191,6 +191,134 @@ def test_run_task_and_read_runs(server, store):
     assert status == 200 and runs["runs"][0]["status"] == "success"
 
 
+def key_steps(*keys):
+    return [{"type": "key_press", "keys": key} for key in keys]
+
+
+def test_run_from_step_over_http(server, store):
+    """POST /api/tasks/<id>/run + start_step → 그 단계부터 끝까지."""
+    status, created = call(
+        server, "/api/tasks", "POST", {"name": "부분 실행", "steps": key_steps("A", "B", "C")}
+    )
+    task_id = created["task"]["id"]
+    before = len(server.engine.backend.calls)
+    status, payload = call(server, f"/api/tasks/{task_id}/run", "POST", {"start_step": 2})
+    assert status == 200
+    assert payload["ok"] is True
+    assert payload["scope"] == {"mode": "range", "start": 2, "end": 3}
+    assert payload["scopeText"] == "2번 단계부터 끝까지"
+    assert "2번 단계부터 끝까지" in payload["message"]
+
+    finished = wait_until(lambda: (store.get(task_id).get("lastRun") or {}).get("status"))
+    assert finished == "success"
+    keys = [c[1] for c in server.engine.backend.calls[before:] if c[0] == "keys"]
+    assert keys == ["B", "C"]
+    record = store.get(task_id)["lastRun"]
+    assert record["scopeText"] == "2번 단계부터 끝까지"
+    assert "2번 단계부터 끝까지 2개 단계" in record["message"]
+
+
+def test_run_single_step_over_http(server, store):
+    status, created = call(
+        server, "/api/tasks", "POST", {"name": "한 단계", "steps": key_steps("A", "B", "C")}
+    )
+    task_id = created["task"]["id"]
+    before = len(server.engine.backend.calls)
+    status, payload = call(server, f"/api/tasks/{task_id}/run", "POST", {"single_step": 3})
+    assert status == 200 and payload["scope"] == {"mode": "single", "start": 3, "end": 3}
+    assert payload["scopeText"] == "3번 단계만"
+    finished = wait_until(lambda: (store.get(task_id).get("lastRun") or {}).get("status"))
+    assert finished == "success"
+    keys = [c[1] for c in server.engine.backend.calls[before:] if c[0] == "keys"]
+    assert keys == ["C"]
+    record = store.get(task_id)["lastRun"]
+    assert record["message"] == "3번 단계 하나만 실행했습니다."
+    status, runs = call(server, f"/api/tasks/{task_id}/runs")
+    assert runs["runs"][0]["scopeText"] == "3번 단계만"
+
+
+def test_run_with_no_step_options_is_full_run(server, store):
+    status, created = call(
+        server, "/api/tasks", "POST", {"name": "전체 실행", "steps": key_steps("A", "B")}
+    )
+    task_id = created["task"]["id"]
+    status, payload = call(server, f"/api/tasks/{task_id}/run", "POST")
+    assert status == 200
+    assert payload["scope"] is None and payload["scopeText"] == ""
+    finished = wait_until(lambda: (store.get(task_id).get("lastRun") or {}).get("status"))
+    assert finished == "success"
+    assert store.get(task_id)["lastRun"]["message"] == "2개 단계를 실행했습니다."
+
+
+def test_run_rejects_bad_step_numbers(server, store):
+    status, created = call(
+        server,
+        "/api/tasks",
+        "POST",
+        {"name": "잘못된 번호", "steps": key_steps("A", "B")},
+    )
+    task_id = created["task"]["id"]
+    status, payload = call(server, f"/api/tasks/{task_id}/run", "POST", {"start_step": 7})
+    assert status == 400
+    assert payload["ok"] is False and "1~2" in payload["message"]
+
+    status, payload = call(server, f"/api/tasks/{task_id}/run", "POST", {"single_step": 0})
+    assert status == 400 and "1~2" in payload["message"]
+
+    status, payload = call(
+        server, f"/api/tasks/{task_id}/run", "POST", {"start_step": 1, "single_step": 1}
+    )
+    assert status == 400 and "함께" in payload["message"]
+
+    # 잘못된 요청은 실행 기록도, 대기줄도 건드리지 않는다.
+    assert store.get(task_id).get("lastRun") is None
+    assert not server.engine.pending
+
+
+def test_run_from_disabled_step_is_rejected(server, store):
+    status, created = call(
+        server,
+        "/api/tasks",
+        "POST",
+        {
+            "name": "꺼진 단계",
+            "steps": [
+                {"type": "key_press", "keys": "A"},
+                {"type": "key_press", "keys": "B", "enabled": False},
+            ],
+        },
+    )
+    task_id = created["task"]["id"]
+    status, payload = call(server, f"/api/tasks/{task_id}/run", "POST", {"single_step": 2})
+    assert status == 400 and "꺼져" in payload["message"]
+    assert store.get(task_id).get("lastRun") is None
+
+
+def test_step_partial_run_ui_is_wired(server):
+    base = f"http://127.0.0.1:{server.port}"
+    with urllib.request.urlopen(f"{base}/", timeout=10) as response:
+        html = response.read().decode("utf-8")
+    with urllib.request.urlopen(f"{base}/app.js", timeout=10) as response:
+        js = response.read().decode("utf-8")
+    with urllib.request.urlopen(f"{base}/styles.css", timeout=10) as response:
+        css = response.read().decode("utf-8")
+    # 작업 카드의 [▶ 단계 골라 실행] 칩과 [⋯] 메뉴 → 선택 창
+    assert 'id="stepRunModal"' in html and 'id="stepRunList"' in html
+    assert "▶ 단계 골라 실행" in js
+    assert "mini-step step-pick" in js
+    assert "▶ 여기서부터 실행" in js and "⚡ 이 단계만 실행" in js
+    # 편집 창 단계 카드에도 같은 두 버튼이 있고, 저장 전에는 눌리지 않는다.
+    assert 'data-act="run-from"' in js and 'data-act="run-only"' in js
+    assert "저장하면 이 단계부터 / 하나만 실행할 수 있어요" in js
+    # 저장하지 않은 수정이 있으면 먼저 저장한 뒤 실행한다.
+    assert "저장하고 ${where} 실행할까요?" in js
+    assert "start_step" in js and "single_step" in js
+    # 실행 중 표시·실행 기록에 범위가 보인다.
+    assert 'id="runScope"' in html and "current.scopeText" in js
+    assert "run-scope-tag" in js
+    assert ".step-run-row" in css and ".step-run-bar" in css and ".run-scope" in css
+
+
 def test_pause_and_continue_over_http(server, store):
     status, created = call(
         server,

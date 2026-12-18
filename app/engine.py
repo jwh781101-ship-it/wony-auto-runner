@@ -69,6 +69,89 @@ def _step_label(step: dict) -> str:
     return stype or "단계"
 
 
+def _step_number(value: Any) -> int | None:
+    """화면에서 온 '몇 번' 값을 숫자로 바꾼다. 비어 있으면 None."""
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def build_scope(
+    task: dict,
+    start_step: Any = None,
+    end_step: Any = None,
+    single_step: Any = None,
+) -> tuple[dict | None, str]:
+    """'몇 번 단계부터' / '한 단계만' 실행 범위를 검사한다.
+
+    번호는 작업에 담긴 단계 목록의 순서(1부터) 그대로다. 꺼 둔 단계도 번호는 차지한다.
+    돌려주는 값은 (scope, "") 또는 (None, 사용자에게 보여 줄 안내).
+    scope 는 {"mode": "single"|"range", "start": n, "end": m}.
+    """
+    steps = task.get("steps") or []
+    total = len(steps)
+    if not total:
+        return None, "이 작업에는 단계가 없습니다. 단계를 먼저 추가해 주세요."
+
+    single_given = _step_number(single_step) is not None or single_step not in (None, "")
+    start_given = _step_number(start_step) is not None or start_step not in (None, "")
+    end_given = _step_number(end_step) is not None or end_step not in (None, "")
+
+    if single_given and (start_given or end_given):
+        return None, "'이 단계만'과 '여기서부터'는 함께 고를 수 없습니다. 하나만 골라 주세요."
+    if not single_given and not start_given:
+        if end_given:
+            return None, "끝 단계만 따로 고를 수 없습니다. 시작할 단계를 함께 골라 주세요."
+        return None, ""  # 전체 실행 — 예전과 똑같이 동작한다.
+
+    range_error = f"이 작업은 {total}단계까지 있습니다. 1~{total} 사이에서 골라 주세요."
+
+    if single_given:
+        start = _step_number(single_step)
+        if start is None or start < 1 or start > total:
+            return None, range_error
+        if steps[start - 1].get("enabled") is False:
+            return None, (
+                f"{start}번 단계는 꺼져(⏸) 있습니다. 단계를 켜거나 다른 단계를 골라 주세요."
+            )
+        return {"mode": "single", "start": start, "end": start}, ""
+
+    start = _step_number(start_step)
+    if start is None or start < 1 or start > total:
+        return None, range_error
+    end = _step_number(end_step) if end_given else total
+    if end is None or end < 1 or end > total:
+        return None, range_error
+    if end < start:
+        return None, f"끝 단계({end}번)가 시작 단계({start}번)보다 앞에 있습니다. 다시 골라 주세요."
+    if steps[start - 1].get("enabled") is False:
+        return None, (
+            f"{start}번 단계는 꺼져(⏸) 있습니다. 단계를 켜거나 다른 단계부터 실행해 주세요."
+        )
+    if not any(step.get("enabled") is not False for step in steps[start - 1 : end]):
+        return None, f"{start}~{end}번 단계가 모두 꺼져 있어 실행할 단계가 없습니다."
+    if start == end:
+        return {"mode": "single", "start": start, "end": end}, ""
+    return {"mode": "range", "start": start, "end": end}, ""
+
+
+def scope_text(scope: dict | None, task: dict | None = None) -> str:
+    """'3번 단계부터 끝까지'처럼 실행 범위를 사람이 읽는 말로."""
+    if not scope:
+        return ""
+    start = int(scope.get("start") or 1)
+    end = int(scope.get("end") or start)
+    total = len((task or {}).get("steps") or [])
+    if scope.get("mode") == "single" or start == end:
+        return f"{start}번 단계만"
+    if total and end >= total:
+        return f"{start}번 단계부터 끝까지"
+    return f"{start}~{end}번 단계"
+
+
 class Engine:
     def __init__(
         self,
@@ -112,14 +195,27 @@ class Engine:
         return None
 
     # ------------------------------------------------------------------ queue
-    def submit_run(self, task_id: str, trigger: str = "manual", slot: str | None = None) -> tuple[bool, str]:
+    def submit_run(
+        self,
+        task_id: str,
+        trigger: str = "manual",
+        slot: str | None = None,
+        scope: dict | None = None,
+    ) -> tuple[bool, str]:
+        """실행을 큐에 넣는다.
+
+        scope 를 주면 그 범위만 실행한다. 주지 않으면 예전처럼 모든 단계를 실행한다.
+        예약 실행은 scope 없이 부르므로 지금과 똑같이 동작한다.
+        """
         with self.pending_lock:
             if task_id in self.pending:
                 return False, "이미 실행 대기 중입니다."
             if self.current and self.current.get("taskId") == task_id:
                 return False, "지금 실행 중입니다."
             self.pending.add(task_id)
-        self.q.put(("run", {"task_id": task_id, "trigger": trigger, "slot": slot}))
+        self.q.put(
+            ("run", {"task_id": task_id, "trigger": trigger, "slot": slot, "scope": scope or None})
+        )
         return True, ""
 
     def stop_current(self) -> bool:
@@ -196,6 +292,7 @@ class Engine:
         task_id = payload.get("task_id")
         trigger = payload.get("trigger") or "manual"
         slot = payload.get("slot")
+        scope = payload.get("scope") or None
         task = self.store.get(task_id)
         with self.pending_lock:
             self.pending.discard(task_id)
@@ -207,6 +304,18 @@ class Engine:
         self.current_logs = []
         self._saved_downloads = []
         self.pause_state = {"active": False}
+        scope_label = scope_text(scope, task)
+        all_steps = task.get("steps") or []
+        if scope:
+            total = len(
+                [
+                    step
+                    for n, step in enumerate(all_steps, 1)
+                    if int(scope["start"]) <= n <= int(scope["end"]) and step.get("enabled") is not False
+                ]
+            )
+        else:
+            total = len([step for step in all_steps if step.get("enabled") is not False])
         self.current = {
             "taskId": task_id,
             "name": task.get("name"),
@@ -214,12 +323,17 @@ class Engine:
             "startedAt": iso(),
             "progress": "준비 중…",
             "stepIndex": 0,
-            "total": len([s for s in task.get("steps") or [] if s.get("enabled") is not False]),
+            "total": total,
+            "scope": scope,
+            "scopeText": scope_label,
         }
-        self._progress(f"'{task.get('name')}' 실행 시작 ({'예약' if trigger == 'schedule' else '수동'})")
+        how = "예약" if trigger == "schedule" else "수동"
+        if scope_label:
+            how += f" · {scope_label}"
+        self._progress(f"'{task.get('name')}' 실행 시작 ({how})")
         result: dict
         try:
-            result = self._run_steps(task)
+            result = self._run_steps(task, scope)
         except Exception as exc:  # noqa: BLE001
             LOG.exception("run failed")
             result = {
@@ -240,6 +354,8 @@ class Engine:
             "durationSec": round(duration, 1),
             "durationText": human_duration(duration),
             "trigger": trigger,
+            "scope": scope,
+            "scopeText": scope_label,
             "logs": self.current_logs[-40:],
         }
         patch: dict[str, Any] = {"lastRun": record}
@@ -248,6 +364,8 @@ class Engine:
         self.store.patch(task_id, patch)
         row = summarize_run(task, result["status"], record["message"], duration, trigger)
         row["durationText"] = record["durationText"]
+        if scope_label:
+            row["scopeText"] = scope_label
         self.store.record_run(row)
         if result["status"] != "success":
             self._notify("자동화 실패", f"{task.get('name')}: {record['message']}")
@@ -262,19 +380,50 @@ class Engine:
         self.pause_state = {"active": False}
         self.current = None
 
-    def _run_steps(self, task: dict) -> dict:
+    def _run_steps(self, task: dict, scope: dict | None = None) -> dict:
         all_steps = task.get("steps") or []
-        steps = [step for step in all_steps if step.get("enabled") is not False]
-        if not steps:
+        total_steps = len(all_steps)
+        if not all_steps:
             return {
                 "status": "error",
                 "message": "실행할 단계가 없습니다. 작업을 열어 단계를 추가해 주세요.",
             }
-        skipped = len(all_steps) - len(steps)
-        if skipped:
-            self._progress(f"끈 단계 {skipped}개는 건너뜁니다.")
+        first = last = 0
+        if scope:
+            # 번호는 작업의 단계 목록 그대로 — 꺼 둔 단계도 번호를 차지한다.
+            first = max(1, int(scope.get("start") or 1))
+            last = min(total_steps, int(scope.get("end") or total_steps))
+            window = [(n, step) for n, step in enumerate(all_steps, 1) if first <= n <= last]
+            steps = [(n, step) for n, step in window if step.get("enabled") is not False]
+            if not steps:
+                return {
+                    "status": "error",
+                    "message": f"{first}~{last}번 단계가 모두 꺼져 있어 실행할 단계가 없습니다.",
+                }
+            skipped = len(window) - len(steps)
+            if skipped:
+                self._progress(f"끈 단계 {skipped}개는 건너뜁니다.")
+            if scope.get("mode") == "single":
+                self._progress(f"{first}번 단계 하나만 실행합니다.")
+            elif last >= total_steps:
+                self._progress(f"{first}번 단계부터 끝까지 실행합니다 ({len(steps)}개 단계).")
+            else:
+                self._progress(f"{first}~{last}번 단계를 실행합니다 ({len(steps)}개 단계).")
+        else:
+            steps = [(n, step) for n, step in enumerate(all_steps, 1) if step.get("enabled") is not False]
+            skipped = total_steps - len(steps)
+            if skipped:
+                self._progress(f"끈 단계 {skipped}개는 건너뜁니다.")
+        if not steps:
+            return {
+                "status": "error",
+                "message": "켜져 있는 단계가 없습니다. 단계를 켜고 다시 실행해 주세요.",
+            }
+        # 전체 실행은 지금까지처럼 1..N 으로 세고, 부분 실행은 작업의 실제 단계 번호로 보여 준다.
+        display_total = total_steps if scope else len(steps)
         deadline = time.time() + max(10, int(task.get("timeoutSeconds") or 600))
-        for index, step in enumerate(steps, 1):
+        for position, (number, step) in enumerate(steps, 1):
+            index = number if scope else position
             if self.stop_run.is_set():
                 return {"status": "stopped", "message": "사용자가 실행을 중지했습니다."}
             if time.time() > deadline:
@@ -285,11 +434,11 @@ class Engine:
                 }
             if self.current is not None:
                 self.current["stepIndex"] = index
-                self.current["total"] = len(steps)
+                self.current["total"] = display_total
             label = step.get("description") or _step_label(step)
-            self._progress(f"[{index}/{len(steps)}] {label}")
+            self._progress(f"[{index}/{display_total}] {label}")
             try:
-                self._apply(step, index, len(steps), task)
+                self._apply(step, index, display_total, task)
             except RunStopped:
                 return {"status": "stopped", "message": "사용자가 실행을 중지했습니다."}
             except StepError as exc:
@@ -299,10 +448,10 @@ class Engine:
                     "detail": f"단계: {step}\n\n{traceback.format_exc()[-2000:]}",
                 }
             except Exception as exc:  # noqa: BLE001
-                first = str(exc).splitlines()[0] if str(exc) else "단계 실행 오류"
+                first_line = str(exc).splitlines()[0] if str(exc) else "단계 실행 오류"
                 return {
                     "status": "error",
-                    "message": f"{index}번째 단계 실패: {mask_text(first, 300)}",
+                    "message": f"{index}번째 단계 실패: {mask_text(first_line, 300)}",
                     "detail": f"단계: {step}\n\n{traceback.format_exc()[-2000:]}",
                 }
             pause_after = int(step.get("pauseAfterMs") or 0)
@@ -312,9 +461,18 @@ class Engine:
                 except RunStopped:
                     return {"status": "stopped", "message": "사용자가 실행을 중지했습니다."}
         self._progress("모든 단계를 마쳤습니다.")
+        if scope:
+            if scope.get("mode") == "single":
+                message = f"{first}번 단계 하나만 실행했습니다."
+            elif last >= total_steps:
+                message = f"{first}번 단계부터 끝까지 {len(steps)}개 단계를 실행했습니다."
+            else:
+                message = f"{first}~{last}번 단계 {len(steps)}개를 실행했습니다."
+        else:
+            message = f"{len(steps)}개 단계를 실행했습니다."
         return {
             "status": "success",
-            "message": f"{len(steps)}개 단계를 실행했습니다.",
+            "message": message,
             "detail": f"저장된 파일: {len(self._saved_downloads)}개",
         }
 

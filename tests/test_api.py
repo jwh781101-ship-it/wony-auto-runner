@@ -313,6 +313,10 @@ def test_step_partial_run_ui_is_wired(server):
     # 저장하지 않은 수정이 있으면 먼저 저장한 뒤 실행한다.
     assert "저장하고 ${where} 실행할까요?" in js
     assert "start_step" in js and "single_step" in js
+    # 첨부 exe 에만 있던 '위치 찍기 대기 시간' 선택도 함께 들어 있다.
+    assert "data-pick-delay" in js and "PICK_DELAYS" in js and "S.pickDelay" in js
+    assert "버튼을 누른 뒤 선택한 시간 안에" in js
+    assert "대기 시간을 고르고" in html
     # 실행 중 표시·실행 기록에 범위가 보인다.
     assert 'id="runScope"' in html and "current.scopeText" in js
     assert "run-scope-tag" in js

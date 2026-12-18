@@ -36,6 +36,7 @@ const S = {
   recordHandled: 0,
   recordAppend: false,
   stepRunTaskId: null,
+  pickDelay: 3,
 };
 
 /* 바깥(backdrop)을 눌렀을 때 닫히는 모달은 사용법 하나뿐이다.
@@ -54,6 +55,12 @@ function basename(path) { return String(path || '').split(/[\\/]/).pop() || ''; 
 function hostOf(url) {
   try { return new URL(url).host.replace(/^www\./, ''); } catch (_e) { return String(url || ''); }
 }
+/* 위치 찍기 전 기다리는 시간 — 화면 보며 마우스를 옮길 시간을 고른다. */
+const PICK_DELAYS = [3, 5, 10, 15, 30];
+function pickDelaySelect() {
+  return `<label class="small">대기 <select data-pick-delay aria-label="위치 찍기 대기 시간">${PICK_DELAYS.map((n) => `<option value="${n}" ${S.pickDelay === n ? 'selected' : ''}>${n}초</option>`).join('')}</select></label>`;
+}
+
 function secondsText(ms) {
   const value = (Number(ms) || 0) / 1000;
   return `${Number.isInteger(value) ? value : value.toFixed(1)}초`;
@@ -858,10 +865,11 @@ function stepCard(step, index) {
           <option value="double" ${step.button === 'double' ? 'selected' : ''}>더블클릭</option>
           <option value="right" ${step.button === 'right' ? 'selected' : ''}>오른쪽 클릭</option>
         </select>
-        <button class="pick-btn" data-act="pick">🎯 위치 찍기 (3초)</button>
+        ${pickDelaySelect()}
+        <button class="pick-btn" data-act="pick">🎯 위치 찍기</button>
       </div>
       ${missing ? '<span class="warn-badge">아직 위치를 찍지 않았습니다 — [🎯 위치 찍기]를 눌러 주세요</span>' : `<span class="coord-badge">저장된 위치 (${Number(step.x)}, ${Number(step.y)})</span>`}
-      <div class="thumb">${step.thumb ? `<img src="${esc(step.thumb)}" alt="클릭 위치 미리보기">` : '<span class="thumb-empty">위치를 찍으면 이 근처 화면이 작게 보여요.</span>'}<span class="thumb-empty">버튼을 누른 뒤 3초 안에 마우스를 클릭할 곳에 올려 두세요.</span></div>`;
+      <div class="thumb">${step.thumb ? `<img src="${esc(step.thumb)}" alt="클릭 위치 미리보기">` : '<span class="thumb-empty">위치를 찍으면 이 근처 화면이 작게 보여요.</span>'}<span class="thumb-empty">버튼을 누른 뒤 선택한 시간 안에 마우스를 클릭할 곳에 올려 두세요.</span></div>`;
   } else if (step.type === 'mouse_scroll') {
     const clicks = step.clicks !== undefined && step.clicks !== null
       ? Number(step.clicks)
@@ -883,7 +891,8 @@ function stepCard(step, index) {
       <div class="row">
         <label class="small">X <input class="coord" data-prop="x" type="number" value="${step.x !== null && step.x !== undefined ? Number(step.x) : ''}" placeholder="마우스 위치"></label>
         <label class="small">Y <input class="coord" data-prop="y" type="number" value="${step.y !== null && step.y !== undefined ? Number(step.y) : ''}" placeholder="마우스 위치"></label>
-        <button class="pick-btn" data-act="pick">🎯 위치 찍기 (3초)</button>
+        ${pickDelaySelect()}
+        <button class="pick-btn" data-act="pick">🎯 위치 찍기</button>
       </div>
       <p class="hint">X, Y를 비워두면 현재 마우스 커서가 있는 위치에서 휠을 굴립니다.</p>`;
   } else if (step.type === 'type_text') {
@@ -1051,6 +1060,10 @@ function onStepInput(event) {
   if (!card) return;
   const step = S.editor?.steps[Number(card.dataset.i)];
   if (!step) return;
+  if (input.hasAttribute('data-pick-delay')) {
+    S.pickDelay = Number(input.value) || 3;
+    return;
+  }
   const prop = input.dataset.prop;
   if (!prop) return;
   markDirty();
@@ -1117,7 +1130,7 @@ async function startPick(index, button) {
   if (S.picking) return;
   S.picking = true;
   button.classList.add('counting');
-  let count = 3;
+  let count = S.pickDelay;
   button.textContent = `${count}초 뒤 찍기…`;
   const timer = setInterval(() => {
     count -= 1;
@@ -1125,7 +1138,7 @@ async function startPick(index, button) {
     else button.textContent = '위치 읽는 중…';
   }, 1000);
   try {
-    await sleep(3000);
+    await sleep(S.pickDelay * 1000);
     const res = await api('/api/pointer?thumb=1');
     if (!res.ok) {
       toast(res.message || '마우스 위치를 읽지 못했습니다.', 'err');
